@@ -1,0 +1,8 @@
+# Downloaded three.js and the generated inlined page.
+# Rebuild both with `npm run artifact`.
+.cache/
+berretta.artifact.html
+
+# Dev-only dependency for the LAN multiplayer server (ws). The game itself still
+# has zero runtime dependencies.
+node_modules/

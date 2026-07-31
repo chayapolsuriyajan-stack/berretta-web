@@ -1,0 +1,3652 @@
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Berretta</title>
+<style>
+  :root { color-scheme: dark; }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: #0d0a08; }
+  body { font-family: "Consolas", "SF Mono", ui-monospace, monospace; }
+  canvas { display: block; }
+
+  #hud { position: fixed; inset: 0; pointer-events: none; user-select: none; }
+
+  /* Bottom-left speedometer */
+  #speed {
+    position: absolute; left: 28px; bottom: 24px;
+    font-size: 28px; font-weight: 600; letter-spacing: 0.5px;
+    color: #fff; text-shadow: 0 2px 6px rgba(0,0,0,.8);
+  }
+  #speed .u { font-size: 15px; opacity: .6; margin-left: 4px; }
+
+  /* Center crosshair */
+  #cross {
+    position: absolute; left: 50%; top: 50%; translate: -50% -50%;
+    width: 34px; height: 34px;
+  }
+  #cross .bar { position: absolute; background: currentColor; border-radius: 1px; }
+  #cross .h { left: 0; right: 0; top: 50%; height: 2px; translate: 0 -50%; }
+  #cross .v { top: 0; bottom: 0; left: 50%; width: 2px; translate: -50% 0; }
+  #cross .ring {
+    position: absolute; inset: -6px; border: 2px solid currentColor;
+    border-radius: 50%; opacity: 0; transition: opacity .09s, scale .09s; scale: 1.35;
+  }
+  #cross.anchor .ring { opacity: .95; scale: 1; }
+
+  /* Charge rings + shield live on one canvas */
+  #overlay { position: absolute; inset: 0; }
+
+  /* Screen flashes */
+  #dmg {
+    position: absolute; inset: 0; opacity: 0;
+    box-shadow: inset 0 0 180px 40px rgba(190,20,10,.85);
+    transition: opacity .28s ease-out;
+  }
+  /* Impact frame: a brief white flash on a landed gun hit or a sword clash,
+     distinct from #dmg (which is red and means "you got hurt"). This one means
+     "something just connected" and fires for the shooter/attacker too, not
+     just the victim. */
+  #impact {
+    position: absolute; inset: 0; opacity: 0; background: #fff;
+    mix-blend-mode: screen;
+  }
+
+  /* ── Start card ──────────────────────────────────────────────────────
+     One committed visual world (sun-bleached wanted poster), not a themed
+     document — so no light/dark variants here by choice. Display face is a
+     slab serif, the type of the era's letterpress; the monospace is held
+     back for the keybind ledger so the two roles stay distinct. */
+  :root {
+    --ink: #17110b;
+    --parchment: #f0d9a8;
+    --dust: #c99b62;
+    --rust: #8c3a1e;
+    --faded: #8a7458;
+    --slab: "Rockwell", "Bookman Old Style", "Palatino Linotype", Georgia, serif;
+  }
+  #start {
+    position: fixed; inset: 0; display: grid; place-items: center;
+    background:
+      radial-gradient(ellipse at 50% 38%, rgba(96,64,34,.62), rgba(12,8,5,.96) 72%),
+      var(--ink);
+    cursor: pointer; z-index: 10;
+  }
+  #start.hidden { display: none; }
+  #card {
+    text-align: center; max-width: 620px; padding: 44px 40px;
+    display: flex; flex-direction: column; align-items: center; gap: 26px;
+  }
+  #card h1 {
+    font-family: var(--slab);
+    font-size: clamp(52px, 11vw, 92px); line-height: .92;
+    letter-spacing: .14em; text-indent: .14em;   /* offset the trailing track */
+    font-weight: 700; color: var(--parchment);
+    text-shadow: 0 3px 0 var(--rust), 0 14px 34px rgba(0,0,0,.92);
+    text-wrap: balance;
+  }
+  /* Hairline rules bracket the subtitle rather than sitting under the title. */
+  #card .sub {
+    display: flex; align-items: center; gap: 16px;
+    color: var(--dust); letter-spacing: .32em; text-indent: .32em;
+    font-size: 11px; margin-top: -14px;
+  }
+  #card .sub::before, #card .sub::after {
+    content: ""; height: 1px; width: 54px; background: currentColor; opacity: .55;
+  }
+  #keys {
+    display: grid; grid-template-columns: auto 1fr; gap: 9px 24px;
+    font-size: 13px; color: #d8c6a8; text-align: left; width: max-content;
+  }
+  #keys b {
+    font-family: var(--slab); color: var(--parchment);
+    font-weight: 700; letter-spacing: .04em; white-space: nowrap;
+  }
+  #card .go {
+    font-family: var(--slab);
+    padding: 13px 34px; border: 2px solid var(--dust);
+    color: var(--parchment); letter-spacing: .22em; text-indent: .22em; font-size: 14px;
+    transition: background-color .18s ease, color .18s ease, border-color .18s ease;
+  }
+  #start:hover .go, #start:focus-visible .go {
+    background: var(--dust); color: var(--ink); border-color: var(--parchment);
+  }
+  #start:focus-visible { outline: 3px solid var(--parchment); outline-offset: -6px; }
+  #card .tip { font-size: 12px; color: var(--faded); line-height: 1.75; max-width: 46ch; }
+  @media (prefers-reduced-motion: reduce) { #card .go { transition: none; } }
+
+  /* Shown only when we had to fall back to unlocked play. */
+  #nolock {
+    position: absolute; left: 50%; translate: -50% 0; top: 18px;
+    display: none; padding: 8px 16px; border: 1px solid rgba(201,155,98,.5);
+    background: rgba(12,8,5,.82); color: #d8c6a8;
+    font-size: 12px; letter-spacing: .04em; text-align: center;
+  }
+  #nolock.on { display: block; }
+  #nolock b { color: #f0d9a8; }
+
+  /* Debug overlay */
+  #debug {
+    position: absolute; left: 28px; top: 24px; font-size: 12px; line-height: 1.6;
+    color: #9fe8c0; text-shadow: 0 1px 3px #000; white-space: pre; display: none;
+  }
+  #debug.on { display: block; }
+</style>
+
+<div id="hud">
+  <div id="speed">0.0<span class="u">u/s</span></div>
+  <div id="cross"><div class="bar h"></div><div class="bar v"></div><div class="ring"></div></div>
+  <canvas id="overlay"></canvas>
+  <div id="dmg"></div>
+  <div id="impact"></div>
+  <div id="debug"></div>
+  <div id="nolock">Pointer lock unavailable here &mdash; move the mouse over the window to look,
+    or use <b>&larr; &rarr;</b> to turn. <b>Esc</b> to quit.</div>
+</div>
+
+<div id="start" tabindex="0" role="button" aria-label="Start Berretta"><div id="card">
+  <h1>BERRETTA</h1>
+  <div class="sub">MOMENTUM IS THE ONLY STAT</div>
+  <div id="keys">
+    <b>WASD</b><span>move</span>
+    <b>Space</b><span>jump &mdash; hold to bunny-hop</span>
+    <b>Shift</b><span>dodge-roll (3 charges)</span>
+    <b>Ctrl</b><span>slide</span>
+    <b>Right mouse</b><span>lasso (hold, 2 charges)</span>
+    <b>Q</b><span>six-shooter</span>
+    <b>Left mouse</b><span>katana</span>
+    <b>F</b><span>quick-draw deflect</span>
+    <b>~</b><span>debug readout</span>
+  </div>
+  <div class="go">CLICK TO PLAY</div>
+  <div class="tip">Ground speed caps at 16. Real speed comes from the air &mdash;<br>
+    jump the instant you land and you keep every unit of it.</div>
+</div></div>
+
+<script type="module">
+import {
+  Scene, PerspectiveCamera, WebGLRenderer, Vector3, FogExp2,
+  BoxGeometry, SphereGeometry, CylinderGeometry, ConeGeometry,
+  BufferGeometry, BufferAttribute, Float32BufferAttribute,
+  Mesh, Group, LineSegments, Line, Sprite, SpriteMaterial,
+  MeshStandardMaterial, MeshBasicMaterial, LineBasicMaterial,
+  CanvasTexture, RepeatWrapping, SRGBColorSpace,
+  DirectionalLight, HemisphereLight, PointLight,
+  BackSide, DoubleSide, AdditiveBlending, MathUtils, Quaternion, Matrix4,
+  PCFSoftShadowMap, ACESFilmicToneMapping
+} from "https://unpkg.com/three@0.180.0/build/three.module.js";
+
+(function () {
+"use strict";
+
+/* ══════════════════════════════════════════════════════════════════════════
+   1. TUNING — ported verbatim from the Godot build (player.gd + combat/*.gd).
+      Gravity is 30, not the 22 in GAME.md: both level scenes override the
+      export, so 30 is the value the game was actually tuned against.
+   ══════════════════════════════════════════════════════════════════════════ */
+const T = Object.freeze({
+  // Ground movement. max_ground_speed caps the per-frame ADD only — total
+  // horizontal speed is never clamped anywhere in the game.
+  groundAccel: 120.0, maxGroundSpeed: 16.0, groundFriction: 5.0,
+  jumpForce: 15.0, gravity: 30.0,
+  groundStickY: -2.0,          // grounded frames pin vy so we hug slopes
+  groundedMaxVy: 0.5,          // is_on_floor() && vy <= this
+
+  // Air. Note air accel is NOT multiplied by the cap (ground accel IS).
+  airAccel: 100.0, airMaxSpeed: 2.0,
+
+  // Bunny hop. Buffer is refreshed while jump is HELD → auto-bhop is intrinsic.
+  jumpBufferTime: 0.12, coyoteTime: 0.1,
+
+  // Dodge-roll
+  maxDashCharges: 3, dashForce: 48.0, dashDuration: 0.15, dashRegenTime: 0.8,
+
+  // Slide
+  slideBoost: 8.0, slideFriction: 1.0, minSlideSpeed: 6.0,
+  standHeight: 2.0, slideHeight: 1.0, slopeSlideAccel: 35.0,
+
+  // Lasso (grapple)
+  maxGrappleCharges: 2, grappleRange: 100000.0, grapplePullAccel: 130.0,
+  grappleMaxSpeed: 90.0, grappleRegenTime: 1.0, grappleStopDistance: 3.5,
+  grappleMaxTime: 2.0, grappleReleaseBoost: 12.0,
+
+  // Wall-run
+  wallCheckDistance: 0.75, wallRunGravity: 6.0, wallRunMinSpeed: 8.0,
+  wallRunMaxTime: 1.5, wallRunSpeedBoost: 6.0,
+  wallJumpSideForce: 13.0, wallJumpUpForce: 9.0,
+  wallRelatchCooldown: 0.25, wallNormalMaxY: 0.3,
+
+  // Look + camera feel
+  lookSensitivity: 0.1, pitchMin: -89.0, pitchMax: 89.0,
+  keyTurnRate: 2.6,                       // rad/s, arrow-key look (see Input)
+  baseFov: 90.0, maxFov: 108.0, fovAtSpeed: 45.0, fovLerp: 8.0,
+  strafeTilt: 4.0, wallTilt: 14.0, tiltLerp: 10.0,
+  punchStiffness: 200.0, punchDamping: 22.0, hitstopDuration: 0.05,
+
+  // Six-shooter
+  revMaxCharges: 3, revRegenTime: 1.5, revDamage: 60.0, revRange: 1000.0,
+  revSpinDuration: 0.2, revFireCooldown: 0.5, revTracerDuration: 0.06,
+
+  // Katana — reach is longer than the Godot bowie's 2.5 to match the blade.
+  katanaDamage: 20.0, katanaReach: 3.5, katanaHalfAngle: 90.0,
+  katanaHitRadiusMul: 0.85, katanaCooldown: 0.4, katanaSwingDuration: 0.38,
+
+  // Katana model (camera-local metres)
+  katanaBladeLen: 1.00, katanaBladeWidth: 0.042, katanaBladeThick: 0.006,
+  katanaSori: 0.055, katanaTsukaLen: 0.26,
+
+  // Katana poses. Hold: hilt low and right, blade crossing the lower-left of
+  // frame — traced from the clip, not inherited from the bowie's high carry.
+  // Sits close to the camera and near-horizontal, so it fills the lower frame
+  // the way the reference does rather than reading as a thin diagonal.
+  katanaHold: { x: 0.30, y: -0.30, z: -0.36, rx: 2, ry: 44, rz: -8 },
+  // Swing: diagonal cut, tip travelling upper-left → lower-right.
+  // Offsets from the hold pose. The diagonal comes mostly from pitch: a big
+  // yaw sweep instead throws the hilt (and the hands hanging off it) across
+  // the middle of the screen.
+  katanaChamber: 0.24,            // fraction of the swing spent winding up
+  katanaWind: { x: 0.10, y: 0.12, z: 0.04, rx: 24, ry: 18, rz: -12 },
+  // Ends with the blade still lateral, not pointing down the view axis — at
+  // ry ≈ -10 absolute it foreshortens to nothing right as the cut lands.
+  katanaCut:  { x: -0.06, y: -0.06, z: -0.08, rx: -24, ry: -100, rz: 46 },
+  katanaFlashDecay: 0.18,         // seconds for the emissive to fall back to 0
+  katanaTrailSamples: 14,
+  katanaTrailWidth: 0.055,
+
+  // Deflect — absolute pose, not an offset: blade snapped horizontal across
+  // screen centre with the tip out to the right, spanning the full width.
+  katanaBlockTime: 0.35,
+  katanaBlock: { x: -0.34, y: -0.05, z: -0.50, rx: 3, ry: -74, rz: -6 },
+  katanaFlareSize: 1.15,
+
+  // Quick-draw deflect
+  parryCooldown: 0.5, parryRange: 8.0, parryHalfAngle: 45.0,
+
+  /* Networking. Remotes render this many server ticks behind the newest snapshot
+     so there is always a sample on each side to interpolate between. Two ticks at
+     30 Hz is 66 ms — at 90 u/s that is ~6 units of visual lag, which is why hit
+     claims are shooter-authoritative against the rendered position. */
+  netInterpDelayTicks: 2.0,
+  netExtrapolateMax: 0.15,        // seconds of dead reckoning before freezing
+  // Widened together on purpose: the coat used to be 0.44 wide against a 1.1 m
+  // hit box, so you were shooting at something far bigger than you could see.
+  netPlayerHalfW: 0.72,           // hit box matches the local player's slab test
+  bodyWidth: 1.65,                // horizontal-only multiplier in buildCowboy()
+
+  // Outline shown through walls for remote players (never the local body).
+  enemyOutlineColor: 0xff4433,
+  enemyOutlineOpacityNear: 0.85,
+  enemyOutlineOpacityFar: 0.35,
+  enemyOutlineFarDist: 60,
+  enemyOutlineScale: 1.06,
+
+  // Combat animation timings, driven off Net "event" messages on remote rigs.
+  fireSwingDuration: 0.3,          // revolver raise/recoil on a remote
+  parryPoseDuration: 0.35,         // matches katanaBlockTime's feel
+
+  // World bounds — the DESIGNED core (facades/mesas/towers), not the 460×460
+  // ground slab, which has ~160m of empty dirt past the buildings on every side.
+  boundMinX: -78, boundMaxX: 40,
+  boundMinZ: -184, boundMaxZ: 40,
+  boundWarnDist: 15,               // triangles start fading in this far out
+  boundWallHeight: 40,
+  boundWallThick: 1.0,
+
+  spawnDefault: { x: 0, y: 1.0, z: 22 },
+
+  // Impact frames
+  clashFlashDuration: 0.09,
+  clashHitstop: 0.09,
+  fireFlashDuration: 0.045,
+  gunHitstop: 0.03,
+
+  // Katana momentum: overshoot past the nominal end pose, then settle.
+  katanaOvershoot: 0.22,
+  // Weapon-lag spring, same critically-damped form as the camera punch springs.
+  katanaLagStiffness: 260.0,
+  katanaLagDamping: 24.0,
+
+  // Outlaw targets
+  telegraphDelay: 0.6, shotCooldown: 1.5, parriedPenalty: 1.5,
+  bulletSpeed: 30.0, bulletDamage: 15.0, bulletRadius: 0.15, bulletLifetime: 5.0,
+  outlawHealth: 300.0,
+
+  // Speed lines
+  slMinSpeed: 30.0, slFullSpeed: 95.0, slMaxStreaks: 70,
+  slRingInner: 0.8, slRingOuter: 3.2, slSpawnAhead: 9.0, slTravelBase: 26.0,
+
+  // Player collider
+  playerRadius: 0.4, eyeFrac: 0.8,
+});
+
+/* Faction ids. PLAYER/ENEMY are the original two; remote humans get ids from
+   REMOTE_BASE upward so every player is mutually hostile. Damage gates compare
+   "different faction" rather than matching a literal — see canHarm(). */
+const FACTION = { PLAYER: 0, ENEMY: 1, REMOTE_BASE: 10 };
+
+// True when `attacker` may damage `target`. Same faction never harms itself.
+function canHarm(attackerFaction, targetFaction) {
+  return attackerFaction !== targetFaction;
+}
+
+/* Invisible to the camera, but still a full shadow caster. Used for the parts of
+   your OWN body that would fill the screen (head, chest) while keeping your
+   shadow a whole person-shaped silhouette.
+
+   Layers cannot do this job: three.js culls shadow casters with
+   `object.layers.test(camera.layers)` — the MAIN camera's layers, not the
+   light's — so anything hidden from the camera also stops casting. Writing
+   neither colour nor depth leaves the mesh invisible in the main pass while the
+   shadow pass, which uses its own depth material, still draws it in full.
+   One shared instance is enough: it never writes colour, so colour is moot. */
+const SHADOW_ONLY_MAT = new MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+const DT = 1 / 60;             // fixed simulation step
+const DEG = Math.PI / 180;
+
+/* ══════════════════════════════════════════════════════════════════════════
+   2. TEXTURES — every surface is drawn to a <canvas> at load. Zero asset files.
+   ══════════════════════════════════════════════════════════════════════════ */
+function makeCanvas(size = 256) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  return [c, c.getContext("2d")];
+}
+function finish(canvas, repeat = 1) {
+  const t = new CanvasTexture(canvas);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.repeat.set(repeat, repeat);
+  t.colorSpace = SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+// Cheap value noise, used to break up every flat fill.
+function speckle(ctx, size, count, colors, minR, maxR, alpha) {
+  for (let i = 0; i < count; i++) {
+    ctx.fillStyle = colors[(Math.random() * colors.length) | 0];
+    ctx.globalAlpha = alpha * (0.4 + Math.random() * 0.6);
+    const r = minR + Math.random() * (maxR - minR);
+    ctx.beginPath();
+    ctx.arc(Math.random() * size, Math.random() * size, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+const TEX = {};
+function buildTextures() {
+  // — dry dirt street —
+  {
+    const [c, x] = makeCanvas(256);
+    x.fillStyle = "#a4794a"; x.fillRect(0, 0, 256, 256);
+    speckle(x, 256, 900, ["#8f6739", "#b98c58", "#7c5a31", "#c39c66"], 1, 5, .5);
+    // wheel ruts
+    x.globalAlpha = .18; x.strokeStyle = "#6d4d29"; x.lineWidth = 7;
+    for (let i = 0; i < 5; i++) {
+      x.beginPath();
+      const y0 = Math.random() * 256;
+      x.moveTo(0, y0);
+      x.bezierCurveTo(80, y0 + 18, 170, y0 - 22, 256, y0 + 6);
+      x.stroke();
+    }
+    x.globalAlpha = 1;
+    TEX.dirt = finish(c, 26);
+  }
+  // — sandstone / adobe —
+  {
+    const [c, x] = makeCanvas(256);
+    x.fillStyle = "#c49a62"; x.fillRect(0, 0, 256, 256);
+    speckle(x, 256, 500, ["#b1874f", "#d5ac74", "#a37b46"], 2, 9, .45);
+    // coursed block lines
+    x.strokeStyle = "rgba(110,80,48,.5)"; x.lineWidth = 2;
+    for (let r = 0; r < 4; r++) {
+      const y = r * 64;
+      x.beginPath(); x.moveTo(0, y); x.lineTo(256, y); x.stroke();
+      const off = (r % 2) * 64;
+      for (let i = 0; i < 2; i++) {
+        const bx = off + i * 128;
+        x.beginPath(); x.moveTo(bx, y); x.lineTo(bx, y + 64); x.stroke();
+      }
+    }
+    TEX.stone = finish(c, 2);
+  }
+  // — weathered vertical planks —
+  {
+    const [c, x] = makeCanvas(256);
+    x.fillStyle = "#8a6238"; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 8; i++) {
+      const w = 32, px = i * w;
+      const shade = 0.78 + Math.random() * 0.44;
+      x.fillStyle = `rgb(${(138 * shade) | 0},${(98 * shade) | 0},${(56 * shade) | 0})`;
+      x.fillRect(px, 0, w - 2, 256);
+      // grain
+      x.globalAlpha = .16; x.strokeStyle = "#4b331a"; x.lineWidth = 1;
+      for (let g = 0; g < 9; g++) {
+        const gx = px + 3 + Math.random() * (w - 8);
+        x.beginPath(); x.moveTo(gx, 0);
+        x.bezierCurveTo(gx + 5, 85, gx - 5, 170, gx + 2, 256);
+        x.stroke();
+      }
+      x.globalAlpha = 1;
+      x.fillStyle = "rgba(40,26,12,.55)"; x.fillRect(px + w - 2, 0, 2, 256);
+    }
+    speckle(x, 256, 160, ["#5e421f", "#a37c4c"], 1, 4, .3);
+    TEX.wood = finish(c, 3);
+  }
+  // — mesa rock, banded —
+  {
+    const [c, x] = makeCanvas(256);
+    const g = x.createLinearGradient(0, 0, 0, 256);
+    g.addColorStop(0, "#a86238"); g.addColorStop(.5, "#c07c46"); g.addColorStop(1, "#8d5230");
+    x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 26; i++) {
+      x.globalAlpha = .12 + Math.random() * .16;
+      x.fillStyle = Math.random() > .5 ? "#6f412250" : "#d99a6a";
+      const y = Math.random() * 256, h = 3 + Math.random() * 13;
+      x.fillRect(0, y, 256, h);
+    }
+    x.globalAlpha = 1;
+    speckle(x, 256, 420, ["#7a4826", "#d09a68"], 1, 6, .4);
+    TEX.rock = finish(c, 3);
+  }
+  // — dark roof shingle —
+  {
+    const [c, x] = makeCanvas(256);
+    x.fillStyle = "#5a4227"; x.fillRect(0, 0, 256, 256);
+    for (let r = 0; r < 16; r++) for (let i = 0; i < 16; i++) {
+      const s = 0.8 + Math.random() * 0.4;
+      x.fillStyle = `rgb(${(90 * s) | 0},${(66 * s) | 0},${(39 * s) | 0})`;
+      x.fillRect(i * 16 + (r % 2 ? 8 : 0), r * 16, 15, 15);
+    }
+    TEX.roof = finish(c, 4);
+  }
+  // — WANTED poster, drawn for the outlaw cutouts —
+  {
+    const [c, x] = makeCanvas(512);
+    x.fillStyle = "#e3cd9e"; x.fillRect(0, 0, 512, 512);
+    speckle(x, 512, 500, ["#cbb384", "#f0dcb2", "#b89e6e"], 2, 12, .3);
+    x.strokeStyle = "#3a2a14"; x.lineWidth = 7; x.strokeRect(16, 16, 480, 480);
+    x.fillStyle = "#2c1e0e"; x.textAlign = "center";
+    x.font = "bold 78px Georgia, serif"; x.fillText("WANTED", 256, 106);
+    x.font = "italic 30px Georgia, serif"; x.fillText("DEAD OR ALIVE", 256, 146);
+    // silhouette bust
+    x.fillStyle = "#5a4326";
+    x.beginPath(); x.ellipse(256, 268, 62, 74, 0, 0, Math.PI * 2); x.fill();
+    x.beginPath(); x.moveTo(150, 360); x.quadraticCurveTo(256, 292, 362, 360);
+    x.lineTo(362, 400); x.lineTo(150, 400); x.closePath(); x.fill();
+    // hat
+    x.beginPath(); x.ellipse(256, 208, 118, 22, 0, 0, Math.PI * 2); x.fill();
+    x.fillRect(206, 150, 100, 60);
+    x.fillStyle = "#2c1e0e";
+    x.font = "bold 56px Georgia, serif"; x.fillText("$500", 256, 452);
+    TEX.poster = finish(c, 1);
+    TEX.poster.repeat.set(1, 1);
+  }
+  // — sky gradient —
+  {
+    const [c, x] = makeCanvas(512);
+    const g = x.createLinearGradient(0, 0, 0, 512);
+    g.addColorStop(0.00, "#4a6a9c");
+    g.addColorStop(0.42, "#9db2c4");
+    g.addColorStop(0.62, "#dcb887");
+    g.addColorStop(0.80, "#e8a45f");
+    g.addColorStop(1.00, "#b87742");
+    x.fillStyle = g; x.fillRect(0, 0, 512, 512);
+    const t = new CanvasTexture(c);
+    t.colorSpace = SRGBColorSpace;
+    TEX.sky = t;
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   3. WORLD — one flat solid list + a uniform-grid broadphase.
+      A solid is an oriented box: centre, half-extents, and 3 unit axes.
+      `wall: true` is the Godot Wall layer — the only thing wall-running latches
+      onto. The lasso has no anchor markers: anything solid is a valid anchor.
+   ══════════════════════════════════════════════════════════════════════════ */
+const AX = [new Vector3(1, 0, 0), new Vector3(0, 1, 0), new Vector3(0, 0, 1)];
+
+class Solid {
+  constructor(cx, cy, cz, w, h, d, opts = {}) {
+    this.c = new Vector3(cx, cy, cz);
+    this.h = new Vector3(w / 2, h / 2, d / 2);
+    this.wall = !!opts.wall;
+    this.entity = null;              // Outlaw, if this solid is a target
+    const q = new Quaternion();
+    if (opts.rotX || opts.rotY) {
+      const m = new Matrix4();
+      if (opts.rotY) m.makeRotationY(opts.rotY);
+      if (opts.rotX) m.multiply(new Matrix4().makeRotationX(opts.rotX));
+      q.setFromRotationMatrix(m);
+      this.u = AX.map(a => a.clone().applyQuaternion(q).normalize());
+      this.rotated = true;
+    } else {
+      this.u = AX.map(a => a.clone());
+      this.rotated = false;
+    }
+    this.quat = q;
+    // World-space AABB, for the broadphase grid.
+    const ex = this.h.x * Math.abs(this.u[0].x) + this.h.y * Math.abs(this.u[1].x) + this.h.z * Math.abs(this.u[2].x);
+    const ey = this.h.x * Math.abs(this.u[0].y) + this.h.y * Math.abs(this.u[1].y) + this.h.z * Math.abs(this.u[2].y);
+    const ez = this.h.x * Math.abs(this.u[0].z) + this.h.y * Math.abs(this.u[1].z) + this.h.z * Math.abs(this.u[2].z);
+    this.aabb = { x: ex, y: ey, z: ez };
+  }
+  // Player AABB half-extents expressed in this box's local frame (conservative).
+  localExtent(hx, hy, hz, axis) {
+    const u = this.u[axis];
+    return hx * Math.abs(u.x) + hy * Math.abs(u.y) + hz * Math.abs(u.z);
+  }
+  toLocal(p, out) {
+    const dx = p.x - this.c.x, dy = p.y - this.c.y, dz = p.z - this.c.z;
+    out.set(
+      dx * this.u[0].x + dy * this.u[0].y + dz * this.u[0].z,
+      dx * this.u[1].x + dy * this.u[1].y + dz * this.u[1].z,
+      dx * this.u[2].x + dy * this.u[2].y + dz * this.u[2].z
+    );
+    return out;
+  }
+}
+
+const CELL = 12;
+class World {
+  constructor(scene) {
+    this.scene = scene;
+    this.solids = [];
+    this.grid = new Map();
+    this.outlaws = [];
+    // Remote humans. Deliberately NOT in `solids`/`grid`: their colliders move
+    // every frame and World has no way to re-index a solid. Weapons test them
+    // explicitly via segmentVsBox instead — see Game.hitscanRemotes.
+    this.players = [];
+    this.mats = {};
+    this.stamp = 0;      // dedup counter, so queries never do an O(n²) indexOf
+  }
+  mat(name) {
+    if (!this.mats[name]) {
+      this.mats[name] = new MeshStandardMaterial({
+        map: TEX[name], roughness: 0.94, metalness: 0.0,
+      });
+    }
+    return this.mats[name];
+  }
+  key(ix, iz) { return ix * 73856093 ^ iz * 19349663; }
+  index(s) {
+    const x0 = Math.floor((s.c.x - s.aabb.x) / CELL), x1 = Math.floor((s.c.x + s.aabb.x) / CELL);
+    const z0 = Math.floor((s.c.z - s.aabb.z) / CELL), z1 = Math.floor((s.c.z + s.aabb.z) / CELL);
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+      const k = this.key(ix, iz);
+      let list = this.grid.get(k);
+      if (!list) this.grid.set(k, list = []);
+      list.push(s);
+    }
+  }
+  // Solid + matching mesh in one call.
+  box(x, y, z, w, h, d, opts = {}) {
+    const s = new Solid(x, y, z, w, h, d, opts);
+    this.solids.push(s); this.index(s);
+    if (opts.invisible) return s;
+    const g = new BoxGeometry(w, h, d);
+    const m = opts.material || this.mat(opts.tex || "stone");
+    const mesh = new Mesh(g, m);
+    mesh.position.set(x, y, z);
+    mesh.quaternion.copy(s.quat);
+    mesh.castShadow = opts.noShadow !== true;
+    mesh.receiveShadow = true;
+    this.scene.add(mesh);
+    s.mesh = mesh;
+    return s;
+  }
+  // Candidate solids whose cells the query AABB touches.
+  query(cx, cz, rx, rz, out) {
+    out.length = 0;
+    const stamp = ++this.stamp;
+    const x0 = Math.floor((cx - rx) / CELL), x1 = Math.floor((cx + rx) / CELL);
+    const z0 = Math.floor((cz - rz) / CELL), z1 = Math.floor((cz + rz) / CELL);
+    for (let ix = x0; ix <= x1; ix++) for (let iz = z0; iz <= z1; iz++) {
+      const list = this.grid.get(this.key(ix, iz));
+      if (!list) continue;
+      for (const s of list) {
+        if (s.stamp === stamp) continue;
+        s.stamp = stamp;
+        out.push(s);
+      }
+    }
+    return out;
+  }
+}
+
+/* — Collision: discrete penetration resolve, motion substepped so nothing
+     tunnels at 100 u/s. Player is an AABB (0.8 wide, height varies with slide). */
+const _lp = new Vector3(), _n = new Vector3(), _cand = [];
+
+function resolvePenetration(world, pos, hx, hy, hz, hit) {
+  // pos is the AABB CENTRE. Returns true if anything pushed us.
+  let pushed = false;
+  const cands = world.query(pos.x, pos.z, hx + 3, hz + 3, _cand);
+  for (let pass = 0; pass < 4; pass++) {
+    let best = null, bestDepth = 0, bestAxis = -1, bestSign = 1;
+    for (const s of cands) {
+      // Quick AABB reject
+      if (Math.abs(pos.x - s.c.x) > hx + s.aabb.x) continue;
+      if (Math.abs(pos.y - s.c.y) > hy + s.aabb.y) continue;
+      if (Math.abs(pos.z - s.c.z) > hz + s.aabb.z) continue;
+      s.toLocal(pos, _lp);
+      let minDepth = Infinity, minAxis = -1, minSign = 1;
+      for (let a = 0; a < 3; a++) {
+        const ext = s.h.getComponent(a) + s.localExtent(hx, hy, hz, a);
+        const p = _lp.getComponent(a);
+        const depth = ext - Math.abs(p);
+        if (depth <= 0) { minAxis = -1; break; }
+        // Bias against popping out sideways when a floor push is nearly as good.
+        const biased = a === 1 ? depth * 0.92 : depth;
+        if (biased < minDepth) { minDepth = biased; minAxis = a; minSign = p < 0 ? -1 : 1; }
+      }
+      if (minAxis < 0) continue;
+      const trueDepth = s.h.getComponent(minAxis) + s.localExtent(hx, hy, hz, minAxis) - Math.abs(_lp.getComponent(minAxis));
+      if (trueDepth > bestDepth) { bestDepth = trueDepth; best = s; bestAxis = minAxis; bestSign = minSign; }
+    }
+    if (!best) break;
+    _n.copy(best.u[bestAxis]).multiplyScalar(bestSign);
+    pos.addScaledVector(_n, bestDepth + 1e-4);
+    pushed = true;
+    if (hit) {
+      hit.any = true;
+      if (_n.y > 0.7 && _n.y > hit.floorY) { hit.floorY = _n.y; hit.floor = true; hit.normal.copy(_n); }
+      if (_n.y < -0.7) hit.ceiling = true;
+      if (Math.abs(_n.y) <= 0.7) { hit.side = true; hit.sideNormal.copy(_n); }
+    }
+  }
+  return pushed;
+}
+
+// Ray vs the solid list. wallOnly restricts to Wall-layer bodies.
+//
+// Marches the broadphase grid cell-by-cell (DDA) in increasing distance, so it
+// bails the moment it has a hit closer than the next cell. This matters: the
+// lasso probe casts 100000 units EVERY frame, and a bounding-box query over
+// that range would touch millions of cells per frame.
+const _ro = new Vector3(), _rd = new Vector3();
+function raycast(world, origin, dir, maxDist, wallOnly, skipSolid) {
+  let bestT = maxDist, bestS = null, bestAxis = -1, bestSign = 1;
+  const stamp = ++world.stamp;
+
+  let ix = Math.floor(origin.x / CELL), iz = Math.floor(origin.z / CELL);
+  const stepX = dir.x > 0 ? 1 : (dir.x < 0 ? -1 : 0);
+  const stepZ = dir.z > 0 ? 1 : (dir.z < 0 ? -1 : 0);
+  const invX = stepX !== 0 ? 1 / Math.abs(dir.x) : Infinity;
+  const invZ = stepZ !== 0 ? 1 / Math.abs(dir.z) : Infinity;
+  let tMaxX = stepX !== 0
+    ? (stepX > 0 ? (ix + 1) * CELL - origin.x : origin.x - ix * CELL) * invX : Infinity;
+  let tMaxZ = stepZ !== 0
+    ? (stepZ > 0 ? (iz + 1) * CELL - origin.z : origin.z - iz * CELL) * invZ : Infinity;
+  const tDeltaX = stepX !== 0 ? CELL * invX : Infinity;
+  const tDeltaZ = stepZ !== 0 ? CELL * invZ : Infinity;
+
+  let tCell = 0;
+  for (let guard = 0; guard < 512; guard++) {
+    if (tCell > bestT || tCell > maxDist) break;
+    const list = world.grid.get(world.key(ix, iz));
+    if (list) for (const s of list) {
+      if (s.stamp === stamp) continue;
+      s.stamp = stamp;
+      testSolid(s);
+    }
+    if (tMaxX === Infinity && tMaxZ === Infinity) break;   // ray is vertical
+    if (tMaxX < tMaxZ) { tCell = tMaxX; ix += stepX; tMaxX += tDeltaX; }
+    else { tCell = tMaxZ; iz += stepZ; tMaxZ += tDeltaZ; }
+  }
+
+  function testSolid(s) {
+    if (wallOnly && !s.wall) return;
+    if (s === skipSolid) return;
+    s.toLocal(origin, _ro);
+    _rd.set(
+      dir.x * s.u[0].x + dir.y * s.u[0].y + dir.z * s.u[0].z,
+      dir.x * s.u[1].x + dir.y * s.u[1].y + dir.z * s.u[1].z,
+      dir.x * s.u[2].x + dir.y * s.u[2].y + dir.z * s.u[2].z
+    );
+    let tmin = 0, tmax = bestT, axis = -1, sign = 1;
+    for (let a = 0; a < 3; a++) {
+      const o = _ro.getComponent(a), d = _rd.getComponent(a), e = s.h.getComponent(a);
+      if (Math.abs(d) < 1e-8) { if (Math.abs(o) > e) return; continue; }
+      let t1 = (-e - o) / d, t2 = (e - o) / d, sg = -1;
+      if (t1 > t2) { const tt = t1; t1 = t2; t2 = tt; sg = 1; }
+      if (t1 > tmin) { tmin = t1; axis = a; sign = sg; }
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) return;
+    }
+    if (axis < 0 || tmin >= bestT || tmin < 0) return;
+    bestT = tmin; bestS = s; bestAxis = axis; bestSign = sign;
+  }
+
+  if (!bestS) return null;
+  return {
+    solid: bestS, dist: bestT,
+    point: new Vector3().copy(origin).addScaledVector(dir, bestT),
+    normal: bestS.u[bestAxis].clone().multiplyScalar(bestSign),
+  };
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   4. THE TOWN — expanded from frontier_town.tscn, same construction rules:
+      primitive boxes, Wall layer marks wall-runnable faces, lasso anchors are
+      just "anything solid". Laid out as a loop you can run without stopping.
+   ══════════════════════════════════════════════════════════════════════════ */
+function buildTown(world, scene) {
+  const rnd = mulberry(0xBE7A);
+
+  // Ground: split into slabs so the canyon leg has real gaps to clear.
+  world.box(0, -0.5, 0, 460, 1, 460, { tex: "dirt", noShadow: true });
+
+  const facadeH = [];
+  // — Main street: two facade rows, inner faces at x = ±9 (18 m corridor) —
+  for (let i = 0; i < 9; i++) {
+    const z = 24 - i * 20;
+    for (const side of [-1, 1]) {
+      const h = 9 + (i % 3) * 2.5 + (side > 0 ? 1.5 : 0);
+      const x = side * 15;
+      world.box(x, h / 2, z, 12, h, 17, { wall: true, tex: i % 2 ? "wood" : "stone" });
+      // roof cap — a bhop lane along the rooftops
+      world.box(x, h + 0.35, z, 12.6, 0.7, 17.6, { tex: "roof" });
+      // false front (the tall flat parapet every western storefront has)
+      world.box(x - side * 5.6, h + 2.0, z, 0.7, 4.0, 15, { wall: true, tex: "wood" });
+      // awning over the boardwalk — low cover to slide under
+      world.box(x - side * 7.6, 4.2, z, 4.0, 0.35, 15, { tex: "wood", wall: false });
+      // awning posts
+      for (const pz of [-6, 6]) world.box(x - side * 9.3, 2.1, z + pz, 0.3, 4.2, 0.3, { tex: "wood" });
+      facadeH.push({ x, z, h });
+    }
+    // boardwalk platform + its 15° entry ramp on each side
+    for (const side of [-1, 1]) {
+      world.box(side * 7.5, 0.6, z, 4.5, 1.2, 17, { tex: "wood" });
+      world.box(side * 4.2, 0.75, z, 2.6, 0.4, 17, { tex: "wood", rotX: 0, rotY: 0 });
+    }
+  }
+  // Long slide ramps down the middle of the street (15°, the slope-accel test)
+  for (const z of [10, -50, -110]) {
+    world.box(0, 2.0, z, 11, 1.0, 26, { tex: "wood", rotX: 15 * DEG });
+  }
+
+  // — Mesa flank: one long Wall slab, the marquee wall-run —
+  world.box(-52, 22, -70, 8, 44, 150, { wall: true, tex: "rock" });
+  world.box(-64, 30, -70, 14, 60, 90, { wall: true, tex: "rock" });
+  // Opposite canyon face, so the corridor is two-sided
+  world.box(-30, 14, -120, 6, 28, 90, { wall: true, tex: "rock" });
+
+  // — Canyon leg: elevated plateaus with gaps that only clear fast —
+  const plat = (x, y, z, w, d) => {
+    world.box(x, y, z, w, 2, d, { tex: "rock" });
+    world.box(x, y + 3, z - d / 2 + 0.6, w, 4, 1.2, { wall: true, tex: "rock" });
+  };
+  plat(-41, 12, -40, 14, 20);
+  plat(-41, 15, -78, 14, 20);   // 18 m gap
+  plat(-41, 18, -118, 14, 20);  // 20 m gap, climbing
+  plat(-41, 21, -162, 14, 22);  // 22 m gap — needs ~55 u/s off the ramp
+
+  // — Lasso anchors: water towers and windmills, placed so a swing terminates
+  //   against the mesa (swing → wall-run flow). No marker nodes: they're solid. —
+  const tower = (x, z, hgt) => {
+    for (const [ox, oz] of [[-2, -2], [2, -2], [-2, 2], [2, 2]])
+      world.box(x + ox, hgt / 2, z + oz, 0.5, hgt, 0.5, { tex: "wood" });
+    world.box(x, hgt + 2.6, z, 7, 5.5, 7, { tex: "wood", wall: true });
+    world.box(x, hgt + 5.8, z, 7.8, 1.0, 7.8, { tex: "roof" });
+    // cross-braces, purely visual
+    const g = new BoxGeometry(5.7, 0.25, 0.25);
+    for (const yy of [hgt * 0.35, hgt * 0.7]) {
+      const m1 = new Mesh(g, world.mat("wood"));
+      m1.position.set(x, yy, z - 2); m1.castShadow = true; scene.add(m1);
+      const m2 = new Mesh(g, world.mat("wood"));
+      m2.position.set(x, yy, z + 2); m2.castShadow = true; scene.add(m2);
+    }
+  };
+  tower(-26, -30, 24);
+  tower(-24, -96, 30);
+  tower(26, -66, 27);
+  tower(30, -140, 34);
+
+  // — Church steeple: the highest anchor on the map —
+  world.box(20, 9, -170, 14, 18, 14, { wall: true, tex: "stone" });
+  world.box(20, 22, -170, 6, 10, 6, { wall: true, tex: "wood" });
+  const spire = new Mesh(new ConeGeometry(4.4, 9, 4), world.mat("roof"));
+  spire.position.set(20, 31.5, -170); spire.rotation.y = Math.PI / 4;
+  spire.castShadow = true; scene.add(spire);
+  world.box(20, 31.5, -170, 6, 9, 6, { invisible: true });
+
+  // — Rock outcrops scattered for silhouette + extra anchors —
+  for (let i = 0; i < 26; i++) {
+    const a = rnd() * Math.PI * 2, r = 90 + rnd() * 110;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r - 60;
+    const h = 6 + rnd() * 26;
+    world.box(x, h / 2, z, 5 + rnd() * 12, h, 5 + rnd() * 12,
+      { tex: "rock", wall: rnd() > 0.4, rotY: rnd() * Math.PI });
+  }
+
+  // — Fence posts & barrels: pure set dressing, no colliders —
+  const barrelGeo = new CylinderGeometry(0.55, 0.55, 1.3, 10);
+  for (let i = 0; i < 40; i++) {
+    const b = new Mesh(barrelGeo, world.mat("wood"));
+    const side = rnd() > .5 ? 1 : -1;
+    b.position.set(side * (8.5 + rnd() * 1.5), 1.85, 24 - rnd() * 180);
+    b.rotation.y = rnd() * 3; b.castShadow = true; scene.add(b);
+  }
+
+  return facadeH;
+}
+
+/* Invisible boundary around the DESIGNED core — the facades/mesas/plateaus/
+   towers, not the 460×460 ground slab (which has ~160m of empty dirt past the
+   buildings before its own edge, and the scattered rock outcrops go out even
+   further and are scenery, fine to wall off from). Two parts: four tall thin
+   `world.box(..., {invisible:true})` colliders — the exact pattern the church
+   spire collider already uses — plus a row of warning triangles along the
+   inside of each wall that fade in as the player approaches, so the wall
+   itself is never a surprise. */
+function buildBoundary(world, scene) {
+  const { boundMinX: x0, boundMaxX: x1, boundMinZ: z0, boundMaxZ: z1,
+          boundWallHeight: h, boundWallThick: t } = T;
+  const midY = h / 2 - 5;   // sunk a bit so the top isn't a visible ceiling far below the sky
+
+  // Four walls, each overlapping the corners by `t` so there's no seam to slip through.
+  world.box(x0 - t / 2, midY, (z0 + z1) / 2, t, h, (z1 - z0) + t * 2, { invisible: true });
+  world.box(x1 + t / 2, midY, (z0 + z1) / 2, t, h, (z1 - z0) + t * 2, { invisible: true });
+  world.box((x0 + x1) / 2, midY, z0 - t / 2, (x1 - x0) + t * 2, h, t, { invisible: true });
+  world.box((x0 + x1) / 2, midY, z1 + t / 2, (x1 - x0) + t * 2, h, t, { invisible: true });
+
+  // One hand-built triangle (no PlaneGeometry imported), reused by every flag —
+  // only the transform and material differ per instance.
+  const triGeo = new BufferGeometry();
+  triGeo.setAttribute("position", new Float32BufferAttribute(new Float32Array([
+    -0.9, 0, 0, 0.9, 0, 0, 0, 1.6, 0,
+  ]), 3));
+
+  const flags = [];
+  const addRow = (xa, za, xb, zb, faceYaw) => {
+    const len = Math.hypot(xb - xa, zb - za);
+    const n = Math.max(1, Math.round(len / 25));
+    for (let i = 0; i <= n; i++) {
+      const f = i / n;
+      const x = xa + (xb - xa) * f, z = za + (zb - za) * f;
+      const mat = new MeshBasicMaterial({
+        color: 0xffb02e, transparent: true, opacity: 0, depthWrite: false,
+        blending: AdditiveBlending, side: DoubleSide,
+      });
+      const m = new Mesh(triGeo, mat);
+      m.position.set(x, 0, z);
+      m.rotation.y = faceYaw;
+      scene.add(m);
+      flags.push({ mesh: m, x, z });
+    }
+  };
+  addRow(x0, z0, x0, z1, Math.PI / 2);   // west wall, facing inward (+x)
+  addRow(x1, z0, x1, z1, -Math.PI / 2);  // east wall, facing inward (-x)
+  addRow(x0, z0, x1, z0, 0);             // south wall, facing inward (+z)
+  addRow(x0, z1, x1, z1, Math.PI);       // north wall, facing inward (-z)
+  return flags;
+}
+
+// Small deterministic PRNG so the town is identical every load.
+function mulberry(a) {
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   5. COMBAT
+   ══════════════════════════════════════════════════════════════════════════ */
+class Health {
+  constructor(faction, max, resetOnDeath) {
+    this.faction = faction; this.max = max; this.current = max;
+    this.resetOnDeath = resetOnDeath;
+    this.onDamaged = null;
+  }
+  takeDamage(amount, point) {
+    if (amount <= 0) return;
+    this.current = Math.max(0, this.current - amount);
+    if (this.onDamaged) this.onDamaged(amount, point);
+    if (this.current <= 0 && this.resetOnDeath) this.current = this.max;
+  }
+}
+
+class Bullet {
+  constructor(game, pos, dir, speed, damage, faction, color, shooter) {
+    this.game = game;
+    this.pos = pos.clone();
+    this.dir = dir.clone().normalize();
+    this.speed = speed; this.damage = damage;
+    this.ownerFaction = faction;
+    this.shooter = shooter;
+    this.life = T.bulletLifetime;
+    this.dead = false;
+    const g = new BufferGeometry();
+    g.setAttribute("position", new Float32BufferAttribute(new Float32Array(6), 3));
+    this.line = new Line(g, new LineBasicMaterial({ color, transparent: true, opacity: 0.95 }));
+    this.line.frustumCulled = false;
+    this.glow = new Mesh(new SphereGeometry(0.16, 8, 6), new MeshBasicMaterial({ color }));
+    game.scene.add(this.line, this.glow);
+    this.sync();
+  }
+  sync() {
+    const p = this.line.geometry.attributes.position.array;
+    const tail = T.bulletRadius * 4.5;
+    p[0] = this.pos.x - this.dir.x * tail;
+    p[1] = this.pos.y - this.dir.y * tail;
+    p[2] = this.pos.z - this.dir.z * tail;
+    p[3] = this.pos.x; p[4] = this.pos.y; p[5] = this.pos.z;
+    this.line.geometry.attributes.position.needsUpdate = true;
+    this.glow.position.copy(this.pos);
+  }
+  // Reversed by a parry: flips direction AND faction, and refreshes lifetime.
+  deflect(newDir, newFaction) {
+    this.dir.copy(newDir).normalize();
+    this.ownerFaction = newFaction;
+    this.life = T.bulletLifetime;
+    this.line.material.color.set(0x4dffe0);
+    this.glow.material.color.set(0x4dffe0);
+    if (this.shooter && this.shooter.notifyParried) {
+      this.shooter.notifyParried();
+      this.shooter = null;
+    }
+  }
+  step(dt) {
+    const g = this.game;
+    const stepLen = this.speed * dt;
+    // Segment test against world geometry…
+    const hit = raycast(g.world, this.pos, this.dir, stepLen + T.bulletRadius, false, null);
+    /* …and against the local player, if the round is hostile to us. This used to
+       read `!== FACTION.PLAYER`, which silently skipped the test for any round
+       owned by another human — every player is PLAYER-flavoured. Compare against
+       our actual faction instead. */
+    let playerT = Infinity;
+    if (canHarm(this.ownerFaction, g.player.health.faction)) {
+      // Was a bare 0.55 duplicated from T.netPlayerHalfW — the two had drifted
+      // apart once, and a duplicated constant is how they'd drift apart again.
+      playerT = segmentVsBox(this.pos, this.dir, stepLen,
+        g.player.pos.x, g.player.pos.y + g.player.height * 0.5, g.player.pos.z,
+        T.netPlayerHalfW, g.player.height * 0.5 + 0.2, T.netPlayerHalfW);
+    }
+    // Remote players are not in the collision grid (their colliders would have to
+    // be re-indexed every frame and World has no removal path), so they get the
+    // same explicit slab test the local player uses.
+    const rp = g.hitscanRemotes(this.pos, this.dir, stepLen, this.ownerFaction);
+    if (rp && rp.dist < playerT && (!hit || rp.dist < hit.dist)) {
+      this.pos.addScaledVector(this.dir, rp.dist);
+      g.net?.claimHit(rp.player.id, "bullet", this.pos);
+      g.damageNumber(this.pos, this.damage);
+      Spark.burst(g, this.pos, this.dir.clone().negate(), 7, 0.3, 0.15, 0xffffff);
+      return this.destroy();
+    }
+    if (playerT < Infinity && (!hit || playerT < hit.dist)) {
+      this.pos.addScaledVector(this.dir, playerT);
+      g.player.health.takeDamage(this.damage, this.pos);
+      g.flashDamage();
+      Spark.burst(g, this.pos, this.dir.clone().negate(), 6, 0.25, 0.14, 0xff5533);
+      return this.destroy();
+    }
+    if (hit) {
+      this.pos.copy(hit.point);
+      const ent = hit.solid.entity;
+      if (ent && ent.health && ent.health.faction !== this.ownerFaction) {
+        ent.health.takeDamage(this.damage, this.pos);
+        g.damageNumber(this.pos, this.damage);
+        Spark.burst(g, this.pos, hit.normal, 8, 0.3, 0.15, 0xffffff);
+      } else {
+        Spark.burst(g, this.pos, hit.normal, 5, 0.2, 0.12, 0xffd08a);
+      }
+      return this.destroy();
+    }
+    this.pos.addScaledVector(this.dir, stepLen);
+    this.life -= dt;
+    if (this.life <= 0) return this.destroy();
+    this.sync();
+  }
+  destroy() {
+    if (this.dead) return;
+    this.dead = true;
+    this.game.scene.remove(this.line, this.glow);
+    this.line.geometry.dispose(); this.line.material.dispose();
+    this.glow.geometry.dispose(); this.glow.material.dispose();
+  }
+}
+
+// Slab test for a moving point vs an AABB. Returns distance along dir, or Infinity.
+function segmentVsBox(o, d, len, cx, cy, cz, hx, hy, hz) {
+  let tmin = 0, tmax = len;
+  const oc = [o.x - cx, o.y - cy, o.z - cz], dd = [d.x, d.y, d.z], hh = [hx, hy, hz];
+  for (let a = 0; a < 3; a++) {
+    if (Math.abs(dd[a]) < 1e-8) { if (Math.abs(oc[a]) > hh[a]) return Infinity; continue; }
+    let t1 = (-hh[a] - oc[a]) / dd[a], t2 = (hh[a] - oc[a]) / dd[a];
+    if (t1 > t2) { const t = t1; t1 = t2; t2 = t; }
+    tmin = Math.max(tmin, t1); tmax = Math.min(tmax, t2);
+    if (tmin > tmax) return Infinity;
+  }
+  return tmin;
+}
+
+const Spark = {
+  pool: [],
+  burst(game, pos, normal, count, length, lifetime, color) {
+    const g = new BufferGeometry();
+    const verts = new Float32Array(count * 6);
+    const dirs = [];
+    for (let i = 0; i < count; i++) {
+      const d = new Vector3(
+        normal.x + (Math.random() - .5) * 1.5,
+        normal.y + (Math.random() - .5) * 1.5,
+        normal.z + (Math.random() - .5) * 1.5).normalize();
+      dirs.push(d);
+      verts[i * 6 + 0] = pos.x; verts[i * 6 + 1] = pos.y; verts[i * 6 + 2] = pos.z;
+      verts[i * 6 + 3] = pos.x + d.x * length;
+      verts[i * 6 + 4] = pos.y + d.y * length;
+      verts[i * 6 + 5] = pos.z + d.z * length;
+    }
+    g.setAttribute("position", new BufferAttribute(verts, 3));
+    const mesh = new LineSegments(g, new LineBasicMaterial({
+      color, transparent: true, opacity: 1, blending: AdditiveBlending, depthWrite: false,
+    }));
+    mesh.frustumCulled = false;
+    game.scene.add(mesh);
+    game.effects.push({
+      t: 0, life: lifetime,
+      update(dt) {
+        this.t += dt;
+        const f = this.t / this.life;
+        mesh.material.opacity = Math.max(0, 1 - f);
+        const p = g.attributes.position.array;
+        for (let i = 0; i < count; i++) {
+          const L = length * (1 - f);
+          p[i * 6 + 3] = pos.x + dirs[i].x * L;
+          p[i * 6 + 4] = pos.y + dirs[i].y * L;
+          p[i * 6 + 5] = pos.z + dirs[i].z * L;
+        }
+        g.attributes.position.needsUpdate = true;
+        if (this.t >= this.life) {
+          game.scene.remove(mesh); g.dispose(); mesh.material.dispose();
+          return true;
+        }
+        return false;
+      }
+    });
+  }
+};
+
+class Outlaw {
+  constructor(game, x, z, yaw) {
+    this.game = game;
+    this.health = new Health(FACTION.ENEMY, T.outlawHealth, true);
+    this.pendingFire = -1;
+    this.nextFireReady = 0;
+    this.currentBullet = null;
+    this.pos = new Vector3(x, 0, z);
+    this.yaw = yaw;
+
+    const mat = new MeshStandardMaterial({ map: TEX.poster, roughness: .95, side: DoubleSide });
+    const mesh = new Mesh(new BoxGeometry(1.4, 2.4, 0.3), mat);
+    mesh.position.set(x, 1.2, z); mesh.rotation.y = yaw;
+    mesh.castShadow = true; mesh.receiveShadow = true;
+    game.scene.add(mesh);
+    this.mesh = mesh;
+
+    // A wooden stake so it reads as a propped-up cutout.
+    const stake = new Mesh(new BoxGeometry(0.18, 2.4, 0.18), game.world.mat("wood"));
+    stake.position.set(x, 1.2, z); stake.castShadow = true;
+    game.scene.add(stake);
+
+    // Telegraph light — the visible 0.6s warning that a shot is coming.
+    this.tell = new PointLight(0xff2b18, 0, 12);
+    this.tell.position.set(x, 2.2, z);
+    game.scene.add(this.tell);
+
+    const solid = game.world.box(x, 1.2, z, 1.4, 2.4, 0.3, { rotY: yaw, invisible: true });
+    solid.entity = this;
+    this.health.onDamaged = () => this.onDamaged();
+    game.world.outlaws.push(this);
+  }
+  // A hit is IGNORED outright while a shot is telegraphing or on cooldown.
+  onDamaged() {
+    const now = this.game.now;
+    if (this.pendingFire > 0) return;
+    if (now < this.nextFireReady) return;
+    this.pendingFire = now + T.telegraphDelay;
+  }
+  notifyParried() {
+    this.nextFireReady = Math.max(this.nextFireReady, this.game.now) + T.parriedPenalty;
+    this.currentBullet = null;
+  }
+  step(dt) {
+    const now = this.game.now;
+    if (this.pendingFire > 0) {
+      const remain = this.pendingFire - now;
+      // Pulse harder as the shot approaches.
+      this.tell.intensity = 6 + Math.sin(now * 40) * 4 * (1 - remain / T.telegraphDelay);
+      if (now >= this.pendingFire) { this.pendingFire = -1; this.fire(); }
+    } else {
+      this.tell.intensity = Math.max(0, this.tell.intensity - dt * 30);
+    }
+    const hurt = 1 - this.health.current / this.health.max;
+    this.mesh.material.color.setRGB(1, 1 - hurt * 0.55, 1 - hurt * 0.75);
+  }
+  fire() {
+    const p = this.game.player;
+    this.nextFireReady = this.game.now + T.shotCooldown;
+    // One bullet in flight per target — a new shot kills the old one.
+    if (this.currentBullet && !this.currentBullet.dead) this.currentBullet.destroy();
+    const from = new Vector3(this.pos.x, 1.5, this.pos.z);
+    const to = new Vector3(p.pos.x, p.pos.y + 1.0, p.pos.z);
+    const dir = to.sub(from).normalize();
+    const b = new Bullet(this.game, from, dir, T.bulletSpeed, T.bulletDamage,
+      FACTION.ENEMY, 0xff4030, this);
+    this.game.bullets.push(b);
+    this.currentBullet = b;
+  }
+}
+
+/* ── Remote player ─────────────────────────────────────────────────────────
+   Another human, rendered from server snapshots. Modelled on Outlaw (the
+   existing world-space character with a Health), but with a snapshot buffer
+   instead of AI.
+
+   CRITICAL: a RemotePlayer is NEVER simulated. Player.step() and friends share
+   module-level scratch vectors (_tmpA/_tmpB/_out…, _lp/_n/_cand, _ro/_rd) and a
+   single World.stamp dedup counter — all safe only because exactly one Player
+   steps at a time, non-reentrantly. Interpolating instead of simulating sidesteps
+   that entire class of bug. Do not "improve" this by giving remotes a Player. */
+/* Through-wall readability for a remote player. Clones only the major masses —
+   head, both torso shells, both thighs and shins — and parents each clone to
+   the SAME joint the real mesh hangs off, so it inherits the pose for free and
+   never needs its own animation code. Deliberately not every mesh (27 total):
+   draw calls already sit ~305 with one remote in view, and a silhouette only
+   needs to read as a body-shaped blob, not the full costume.
+
+   depthTest:false is what makes it show through geometry; BackSide plus a
+   slight outward scale gives it a rim rather than a flat cutout. */
+function buildOutline(rig) {
+  const u = rig.userData;
+  const mat = new MeshBasicMaterial({
+    color: T.enemyOutlineColor, transparent: true, opacity: 0,
+    depthTest: false, depthWrite: false, side: BackSide,
+  });
+  const clones = [];
+  const attach = (sourceMesh, parentJoint) => {
+    const c = new Mesh(sourceMesh.geometry, mat);
+    c.position.copy(sourceMesh.position);
+    c.rotation.copy(sourceMesh.rotation);
+    c.scale.setScalar(T.enemyOutlineScale);
+    c.renderOrder = 15;
+    c.castShadow = false; c.receiveShadow = false;
+    parentJoint.add(c);
+    clones.push(c);
+  };
+  // Head: every mesh under the head joint (neck, jaw, hat crown/brim/band).
+  // `.slice()` is load-bearing: `attach` calls `u.head.add(c)`, which pushes
+  // onto `u.head.children` — iterating that array live means the loop would
+  // also visit each clone it just added (itself a mesh) and clone THAT, an
+  // infinite loop that only fires once a RemotePlayer actually exists (this
+  // function is never called for the local body). Snapshot it first.
+  for (const m of u.head.children.slice()) if (m.isMesh) attach(m, u.head);
+  // Torso: only the two coat/shirt shell boxes, not the bandolier or sheath.
+  const torsoShells = u.torso.children.filter(o => o.isMesh).slice(0, 2);
+  for (const m of torsoShells) attach(m, u.torso);
+  // Thighs and shins (first mesh child of each joint is the limb cylinder).
+  for (const j of [u.legR.hip, u.legL.hip, u.legR.shin, u.legL.shin]) {
+    const m = j.children.find(o => o.isMesh);
+    if (m) attach(m, j);
+  }
+  return { mat, clones };
+}
+
+class RemotePlayer {
+  constructor(game, info) {
+    this.game = game;
+    this.id = info.id;
+    this.name = info.name || ("Outlaw-" + info.id);
+    this.health = new Health(info.faction, 100, false);
+    this.health.current = info.hp ?? 100;
+    this.height = T.standHeight;
+    this.moveState = "air";
+    this.pos = new Vector3(0, -9999, 0);      // parked until the first snapshot
+    this.vel = new Vector3();
+    this.yaw = 0; this.pitch = 0;
+    this.anchor = null;                       // lasso target while grappling, else null
+    this.buf = [];                            // {t, pos, vel, yaw, pitch, moveState, height, anchor}
+    // Sim-clock timestamps of the most recent combat "event" of each kind, -1
+    // if none yet. Stamped with OUR clock (game.now) when the event message
+    // arrives, not whatever clock the sender used — see the "event" handler.
+    this.swingT = -1; this.fireT = -1; this.parryT = -1;
+
+    this.body = buildCowboy();
+    this.body.visible = false;
+    game.scene.add(this.body);
+    /* Its own rope, unlike the local player's — the existing `game.rope` is a
+       single Game-owned Line hard-anchored to the local camera and only ever
+       drawn for the local grapple. Every remote grappling needs a rope of its
+       own, since more than one player can be swinging at once. */
+    this.rope = new Line(
+      new BufferGeometry().setAttribute("position", new Float32BufferAttribute(new Float32Array(6), 3)),
+      new LineBasicMaterial({ color: 0xd9b473 }));
+    this.rope.frustumCulled = false;
+    this.rope.visible = false;
+    game.scene.add(this.rope);
+    // Silhouette only ever exists on remotes — the local player never sees an
+    // outline of themself.
+    this.outline = buildOutline(this.body);
+    game.world.players.push(this);
+  }
+
+  onSnapshot(t, p) {
+    this.buf.push({
+      t,
+      pos: new Vector3(p.pos[0], p.pos[1], p.pos[2]),
+      vel: new Vector3(p.vel[0], p.vel[1], p.vel[2]),
+      yaw: p.yaw, pitch: p.pitch,
+      moveState: p.moveState, height: p.height,
+      // A fixed point, not something to lerp a fraction of — taken from
+      // whichever sample straddles renderT, same as moveState/height below.
+      anchor: p.anchor ? new Vector3(p.anchor[0], p.anchor[1], p.anchor[2]) : null,
+    });
+    if (p.hp !== undefined) this.health.current = p.hp;
+    while (this.buf.length > 20) this.buf.shift();
+  }
+
+  // Snap straight onto a buffered sample, no blending.
+  applySample(s) {
+    this.pos.copy(s.pos);
+    this.vel.copy(s.vel);
+    this.yaw = s.yaw; this.pitch = s.pitch;
+    this.moveState = s.moveState; this.height = s.height;
+    this.anchor = s.anchor;
+  }
+
+  /* Render at `renderT`, which the net layer keeps a couple of ticks behind the
+     newest snapshot. Interpolates between the two straddling samples; on a gap,
+     extrapolates from velocity briefly and then freezes rather than flying off. */
+  interpolate(renderT) {
+    const b = this.buf;
+    if (!b.length) return false;
+    if (renderT <= b[0].t) { this.applySample(b[0]); return true; }
+
+    for (let i = b.length - 1; i >= 1; i--) {
+      if (b[i - 1].t <= renderT && renderT <= b[i].t) {
+        const a = b[i - 1], c = b[i];
+        const span = c.t - a.t;
+        const f = span > 1e-6 ? (renderT - a.t) / span : 0;
+        this.pos.lerpVectors(a.pos, c.pos, f);
+        this.vel.lerpVectors(a.vel, c.vel, f);
+        this.yaw = lerpAngle(a.yaw, c.yaw, f);
+        this.pitch = a.pitch + (c.pitch - a.pitch) * f;
+        this.moveState = c.moveState;
+        this.height = c.height;
+        this.anchor = c.anchor;
+        return true;
+      }
+    }
+    // Past the newest sample: dead-reckon, capped, then hold still.
+    const last = b[b.length - 1];
+    const ahead = Math.min(renderT - last.t, T.netExtrapolateMax);
+    this.pos.copy(last.pos).addScaledVector(last.vel, ahead);
+    this.vel.copy(last.vel);
+    this.anchor = last.anchor;
+    this.yaw = last.yaw; this.pitch = last.pitch;
+    this.moveState = last.moveState; this.height = last.height;
+    return true;
+  }
+
+  render(rdt) {
+    const alive = this.health.current > 0;
+    this.body.visible = alive && this.pos.y > -9000;
+    if (!this.body.visible) { this.outline.mat.opacity = 0; this.rope.visible = false; return; }
+    this.body.position.copy(this.pos);
+    this.body.rotation.y = this.yaw;
+    const grappling = this.moveState === "lasso" && !!this.anchor;
+    poseCowboy(this.body, {
+      speed: Math.hypot(this.vel.x, this.vel.z),
+      pitch: this.pitch, vy: this.vel.y,
+      airborne: this.moveState === "air" || (this.moveState === "lasso" && !grappling),
+      sliding: this.moveState === "slide",
+      rolling: this.moveState === "roll",
+      wallSide: this.moveState === "wallrun" ? 1 : 0,
+      grappling,
+      now: this.game.now, attackT: this.swingT, fireT: this.fireT, parryT: this.parryT,
+    }, rdt);
+
+    // Fade the through-wall silhouette with distance: readable up close, less
+    // of a map-wide radar at range. depthTest is off on the material, so this
+    // is the ONLY thing that keeps it from reading as a full-strength beacon
+    // from across the whole town.
+    const d = this.pos.distanceTo(this.game.player.pos);
+    const f = MathUtils.clamp(1 - d / T.enemyOutlineFarDist, 0, 1);
+    this.outline.mat.opacity = MathUtils.lerp(
+      T.enemyOutlineOpacityFar, T.enemyOutlineOpacityNear, f);
+
+    // Rope: from roughly the gun hand to the anchor. Approximate, not the exact
+    // camera-relative offset the local player's rope uses — a remote has no
+    // local camera to hang it off.
+    this.rope.visible = grappling;
+    if (grappling) {
+      const hand = this.pos.clone().add(
+        new Vector3(Math.sin(this.yaw + 0.3) * 0.4, this.height * 0.75, Math.cos(this.yaw + 0.3) * 0.4));
+      const a = this.rope.geometry.attributes.position.array;
+      a[0] = hand.x; a[1] = hand.y; a[2] = hand.z;
+      a[3] = this.anchor.x; a[4] = this.anchor.y; a[5] = this.anchor.z;
+      this.rope.geometry.attributes.position.needsUpdate = true;
+    }
+  }
+
+  destroy() {
+    this.game.scene.remove(this.body, this.rope);
+    this.rope.geometry.dispose(); this.rope.material.dispose();
+    const i = this.game.world.players.indexOf(this);
+    if (i >= 0) this.game.world.players.splice(i, 1);
+  }
+}
+
+// Shortest-arc angle lerp, so a player spinning past ±π doesn't whip around.
+function lerpAngle(a, b, f) {
+  let d = (b - a) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return a + d * f;
+}
+
+/* ── Net client ────────────────────────────────────────────────────────────
+   Opt-in: only runs when the page is loaded with ?mp=<host>. With no param this
+   whole subsystem stays dormant, which is what keeps the published artifact (no
+   network permitted at all) and the ?test=1 parity suite untouched. */
+class Net {
+  constructor(game, host) {
+    this.game = game;
+    this.host = host;
+    this.ws = null;
+    this.id = null;
+    this.remotes = new Map();
+    this.timeOffset = null;      // serverTime - localTime, from the first snapshot
+    this.newestT = 0;
+    this.sendAcc = 0;
+    this.connected = false;
+    this.status = "connecting";
+    this.roster = [];
+    this.connect();
+  }
+
+  connect() {
+    const url = (location.protocol === "https:" ? "wss://" : "ws://") + this.host;
+    try { this.ws = new WebSocket(url); } catch { this.status = "failed"; return; }
+    this.ws.onopen = () => { this.connected = true; this.status = "connected"; };
+    this.ws.onclose = () => { this.connected = false; this.status = "disconnected"; };
+    this.ws.onerror = () => { this.status = "error"; };
+    this.ws.onmessage = e => {
+      let m; try { m = JSON.parse(e.data); } catch { return; }
+      this.onMessage(m);
+    };
+  }
+
+  onMessage(m) {
+    const g = this.game;
+    switch (m.t) {
+      case "welcome":
+        this.id = m.id;
+        this.tickRate = m.tickRate || 30;
+        // Adopt the server's faction so every player is mutually hostile.
+        g.player.health.faction = m.faction;
+        g.player.pos.set(m.spawn[0], m.spawn[1], m.spawn[2]);
+        g.player.vel.set(0, 0, 0);
+        this.roster = m.roster || [];
+        for (const p of this.roster) if (p.id !== this.id) this.ensure(p);
+        break;
+      case "join":   this.ensure(m.player); break;
+      case "leave": {
+        const r = this.remotes.get(m.id);
+        if (r) { r.destroy(); this.remotes.delete(m.id); }
+        break;
+      }
+      case "snap": {
+        if (this.timeOffset === null) this.timeOffset = m.time - performance.now() / 1000;
+        this.newestT = Math.max(this.newestT, m.time);
+        for (const p of m.players) {
+          const r = this.remotes.get(p.id) || this.ensure({ id: p.id, faction: p.faction, hp: p.hp });
+          r.onSnapshot(m.time, p);
+        }
+        break;
+      }
+      case "damage": {
+        if (m.target === this.id) {
+          // Authoritative: the server is the only thing that moves our HP.
+          g.player.health.current = m.hp;
+          g.flashDamage();
+          // Getting shot by another player also gets the white impact flash
+          // and a small freeze, on top of the red "you're hurt" vignette.
+          if (m.weapon === "revolver") {
+            g.flashImpact(0.3, T.fireFlashDuration);
+            g.hitstopUntil = Math.max(g.hitstopUntil, g.now + T.gunHitstop);
+          }
+        } else {
+          const r = this.remotes.get(m.target);
+          if (r) {
+            r.health.current = m.hp;
+            if (m.point) g.damageNumber(new Vector3(m.point[0], m.point[1], m.point[2]), m.amount);
+          }
+        }
+        break;
+      }
+      case "hp": {
+        if (m.id === this.id) g.player.health.current = m.hp;
+        else { const r = this.remotes.get(m.id); if (r) r.health.current = m.hp; }
+        break;
+      }
+      case "respawn":
+        g.player.pos.set(m.spawn[0], m.spawn[1], m.spawn[2]);
+        g.player.vel.set(0, 0, 0);
+        g.player.health.current = 100;
+        break;
+      case "died":
+        if (m.id === this.id) g.flashDamage();
+        break;
+      case "event": {
+        const r = this.remotes.get(m.id);
+        if (!r) break;
+        if (m.kind === "katana") r.swingT = g.now;
+        else if (m.kind === "revolver") r.fireT = g.now;
+        else if (m.kind === "parry") r.parryT = g.now;
+        break;
+      }
+      case "renamed": {
+        const r = this.remotes.get(m.id);
+        if (r) r.name = m.name;
+        break;
+      }
+      default: break;
+    }
+  }
+
+  ensure(info) {
+    if (info.id === this.id) return null;
+    let r = this.remotes.get(info.id);
+    if (!r) { r = new RemotePlayer(this.game, info); this.remotes.set(info.id, r); }
+    return r;
+  }
+
+  send(obj) {
+    if (this.connected && this.ws.readyState === 1) this.ws.send(JSON.stringify(obj));
+  }
+
+  claimHit(targetId, weapon, point) {
+    this.send({
+      t: "hitclaim", target: targetId, weapon,
+      point: point ? [point.x, point.y, point.z] : null,
+    });
+  }
+
+  // Called from the sim step: publish our own state at the tick rate.
+  step(dt) {
+    if (!this.connected) return;
+    this.sendAcc += dt;
+    const interval = 1 / (this.tickRate || 30);
+    if (this.sendAcc < interval) return;
+    this.sendAcc = 0;
+    const p = this.game.player;
+    this.send({
+      t: "state",
+      s: {
+        pos: [p.pos.x, p.pos.y, p.pos.z],
+        vel: [p.vel.x, p.vel.y, p.vel.z],
+        yaw: p.yaw, pitch: p.pitch,
+        moveState: p.state, height: p.height,
+        anchor: p.grappling ? [p.grapplePoint.x, p.grapplePoint.y, p.grapplePoint.z] : null,
+      },
+    });
+  }
+
+  // Called from render: advance every remote to the delayed render time.
+  render(rdt) {
+    if (this.timeOffset === null) return;
+    const renderT = performance.now() / 1000 + this.timeOffset
+                  - T.netInterpDelayTicks / (this.tickRate || 30);
+    for (const r of this.remotes.values()) {
+      r.interpolate(renderT);
+      r.render(rdt);
+    }
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   6. VIEW MODELS — procedural revolver, katana, gloved hands.
+      Revolver pose numbers carry over from revolver_view_model.gd. The katana's
+      do not: the Godot build holds a bowie (knife_view_model.gd), and this
+      weapon was traced from the RedLiner reference clip instead.
+   ══════════════════════════════════════════════════════════════════════════ */
+function buildRevolver(world) {
+  const g = new Group();
+  const steel = new MeshStandardMaterial({ color: 0x8d8f96, roughness: .35, metalness: .85 });
+  const dark = new MeshStandardMaterial({ color: 0x3a3c42, roughness: .5, metalness: .7 });
+  const grip = new MeshStandardMaterial({ color: 0x6b3f22, roughness: .8, metalness: .05 });
+
+  const barrel = new Mesh(new CylinderGeometry(0.035, 0.038, 0.42, 12), steel);
+  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.02, -0.24); g.add(barrel);
+  const rib = new Mesh(new BoxGeometry(0.03, 0.03, 0.4), steel);
+  rib.position.set(0, 0.055, -0.23); g.add(rib);
+  const cyl = new Mesh(new CylinderGeometry(0.062, 0.062, 0.13, 12), dark);
+  cyl.rotation.x = Math.PI / 2; cyl.position.set(0, 0.02, -0.02); g.add(cyl);
+  for (let i = 0; i < 6; i++) {              // chambers
+    const a = (i / 6) * Math.PI * 2;
+    const ch = new Mesh(new CylinderGeometry(0.013, 0.013, 0.14, 6), steel);
+    ch.rotation.x = Math.PI / 2;
+    ch.position.set(Math.cos(a) * 0.04, 0.02 + Math.sin(a) * 0.04, -0.02);
+    g.add(ch);
+  }
+  const frame = new Mesh(new BoxGeometry(0.05, 0.09, 0.16), steel);
+  frame.position.set(0, 0.03, 0.09); g.add(frame);
+  const hammer = new Mesh(new BoxGeometry(0.03, 0.055, 0.04), dark);
+  hammer.position.set(0, 0.085, 0.14); hammer.rotation.x = -0.35; g.add(hammer);
+  const handle = new Mesh(new BoxGeometry(0.055, 0.19, 0.085), grip);
+  handle.position.set(0, -0.08, 0.13); handle.rotation.x = 0.28; g.add(handle);
+  const guard = new Mesh(new CylinderGeometry(0.045, 0.045, 0.022, 10, 1, true), steel);
+  guard.rotation.x = Math.PI / 2; guard.position.set(0, -0.03, 0.055); g.add(guard);
+  const trigger = new Mesh(new BoxGeometry(0.016, 0.045, 0.016), dark);
+  trigger.position.set(0, -0.035, 0.06); g.add(trigger);
+
+  const hand = buildHand(1);
+  hand.position.set(0, -0.085, 0.155); hand.rotation.x = 0.25; g.add(hand);
+
+  g.traverse(o => { if (o.isMesh) { o.castShadow = false; o.renderOrder = 10; o.material.depthTest = true; } });
+  return g;
+}
+
+/* Katana. Traced from the RedLiner clip: the blade reads near-black at rest with
+   a single warm groove line down it, then flashes emissive white for the length
+   of a swing. That dark→white flip is the whole signature of the animation, so
+   the blade material is deliberately dark and carries an emissive the swing
+   drives (see updateViewModels). Returns the group with the pieces the animation
+   needs hung off it as `userData`. */
+function buildKatana() {
+  const g = new Group();
+  // Dark, low-metalness so it stays black under the sepia key light; the swing
+  // ramps `emissiveIntensity`, which is what actually makes it read as steel.
+  const bladeMat = new MeshStandardMaterial({
+    color: 0x23262e, roughness: .28, metalness: .65,
+    emissive: 0xffffff, emissiveIntensity: 0,
+  });
+  const groove = new MeshBasicMaterial({ color: 0xffb545 });   // unlit: always glows
+  const edgeMat = new MeshBasicMaterial({ color: 0xd8e2f5 });
+  const iron = new MeshStandardMaterial({ color: 0x15171c, roughness: .5, metalness: .8 });
+  const wrap = new MeshStandardMaterial({ color: 0x0e0f13, roughness: .92 });
+  const ray = new MeshStandardMaterial({ color: 0xb9b3a5, roughness: .7 });
+
+  const L = T.katanaBladeLen, W = T.katanaBladeWidth, TH = T.katanaBladeThick;
+  const SORI = T.katanaSori;                        // curvature of the spine
+  const SEG = 12;
+
+  // Centreline + half-width at u along the blade. The kissaki (tip) is a short
+  // hard taper over the last 6%, rather than the bowie's symmetric point.
+  const at = u => {
+    const z = -L * u;
+    const y = SORI * Math.pow(u, 1.7);
+    let hw = W * 0.5 * (1 - 0.22 * u);
+    if (u > 0.94) hw *= (1 - u) / 0.06;
+    return { y, z, hw };
+  };
+
+  const v = [];
+  const quad = (a, b, c, d) => { v.push(...a, ...b, ...c, ...a, ...c, ...d); };
+  for (let i = 0; i < SEG; i++) {
+    const p0 = at(i / SEG), p1 = at((i + 1) / SEG);
+    const s0 = [p0.y + p0.hw, p0.z], s1 = [p1.y + p1.hw, p1.z];   // spine
+    const b0 = [p0.y - p0.hw, p0.z], b1 = [p1.y - p1.hw, p1.z];   // edge
+    for (const sgn of [1, -1]) {                                   // broad faces
+      quad([sgn * TH, s0[0], s0[1]], [sgn * TH, s1[0], s1[1]],
+           [sgn * TH, b1[0], b1[1]], [sgn * TH, b0[0], b0[1]]);
+    }
+    // Close the spine and the edge so the blade still reads when seen edge-on
+    // mid-swing, which the bowie's open shell did not.
+    quad([TH, s0[0], s0[1]], [-TH, s0[0], s0[1]], [-TH, s1[0], s1[1]], [TH, s1[0], s1[1]]);
+    quad([-TH, b0[0], b0[1]], [TH, b0[0], b0[1]], [TH, b1[0], b1[1]], [-TH, b1[0], b1[1]]);
+  }
+  const bg = new BufferGeometry();
+  bg.setAttribute("position", new Float32BufferAttribute(new Float32Array(v), 3));
+  bg.computeVertexNormals();
+  const blade = new Mesh(bg, bladeMat); g.add(blade);
+
+  // The groove (hi) and the edge line, both following the curve one box a segment.
+  for (let i = 0; i < SEG; i++) {
+    const p0 = at(i / SEG), p1 = at((i + 1) / SEG);
+    const mk = (mat, off, w, lift) => {
+      const dy = (p1.y + off * p1.hw) - (p0.y + off * p0.hw);
+      const dz = p1.z - p0.z;
+      const m = new Mesh(new BoxGeometry(lift, w, Math.hypot(dy, dz) * 1.04), mat);
+      m.position.set(0, (p0.y + p1.y) / 2 + off * (p0.hw + p1.hw) / 2, (p0.z + p1.z) / 2);
+      m.rotation.x = Math.atan2(dy, dz);
+      g.add(m);
+    };
+    mk(groove, 0.18, W * 0.055, TH * 2.3);   // warm line down the blade
+    mk(edgeMat, -0.86, W * 0.05, TH * 2.1);  // bright cutting edge
+  }
+
+  // Tsuba (round guard), tsuka (wrapped handle), kashira (end cap).
+  const tsuba = new Mesh(new CylinderGeometry(0.050, 0.050, 0.008, 20), iron);
+  tsuba.rotation.x = Math.PI / 2; tsuba.position.set(0, 0, 0.012); g.add(tsuba);
+
+  const TSUKA = T.katanaTsukaLen;
+  const core = new Mesh(new CylinderGeometry(0.017, 0.020, TSUKA, 10), ray);
+  core.rotation.x = Math.PI / 2; core.position.set(0, 0, 0.02 + TSUKA / 2); g.add(core);
+  for (let i = 0; i < 7; i++) {                    // ito wrap: alternating bands
+    const b = new Mesh(new BoxGeometry(0.044, 0.044, TSUKA / 11), wrap);
+    b.position.set(0, 0, 0.045 + i * (TSUKA / 7.6));
+    b.rotation.z = (i % 2 ? 1 : -1) * 0.55;
+    g.add(b);
+  }
+  const kashira = new Mesh(new BoxGeometry(0.040, 0.034, 0.022), iron);
+  kashira.position.set(0, 0, 0.026 + TSUKA); g.add(kashira);
+
+  // Two hands — a katana carried one-handed reads wrong. Short arm stubs and a
+  // slight downscale: the hand mesh was sized for the bowie, which is held much
+  // further from the camera.
+  const rh = buildHand(1, 0.10);  rh.position.set(0, -0.004, 0.075); rh.scale.setScalar(0.82); g.add(rh);
+  const lh = buildHand(-1, 0.12); lh.position.set(0, -0.004, 0.075 + TSUKA * 0.58); lh.scale.setScalar(0.82); g.add(lh);
+
+  g.traverse(o => { if (o.isMesh) o.renderOrder = 10; });
+  g.userData.bladeMat = bladeMat;
+  g.userData.tip = new Vector3(0, SORI, -L);   // local tip, for the swing trail
+  return g;
+}
+
+/* One shared cowboy palette. These used to be locals rebuilt on every
+   buildHand() call, which meant the first-person hands and the third-person body
+   could drift apart in colour — your own hands wouldn't match your own body.
+   Shared instances also mean one material per surface instead of one per limb. */
+const COWBOY = {
+  glove: new MeshStandardMaterial({ color: 0x4a3320, roughness: .92 }),
+  cuff:  new MeshStandardMaterial({ color: 0x8d6a3f, roughness: .88 }),
+  shirt: new MeshStandardMaterial({ color: 0xb8a074, roughness: .95 }),
+  coat:  new MeshStandardMaterial({ color: 0x6b4a2a, roughness: .90 }),
+  hat:   new MeshStandardMaterial({ color: 0x2e2118, roughness: .88 }),
+  boot:  new MeshStandardMaterial({ color: 0x3a2616, roughness: .82 }),
+  skin:  new MeshStandardMaterial({ color: 0xc79a6b, roughness: .78 }),
+  denim: new MeshStandardMaterial({ color: 0x4a4a52, roughness: .93 }),
+  steel: new MeshStandardMaterial({ color: 0x8d8f96, roughness: .35, metalness: .85 }),
+};
+
+// A forearm + gloved fist, so weapons are held rather than floating. The Godot
+// build seated the view-models in fp_arms.glb's hand.R bone; here the arm is a
+// child of the weapon group, which gets the same "held, not floating" read.
+/* `armLen` exists because the katana is held far closer to the camera than the
+   revolver. At the full 0.30 arm the forearm's far end sits behind the near
+   plane, so a swing sweeps a wall of sleeve across the view; the katana passes a
+   short stub instead. */
+function buildHand(side, armLen = 0.30) {
+  const g = new Group();
+  const { glove, cuff, shirt } = COWBOY;
+
+  const fist = new Mesh(new BoxGeometry(0.085, 0.10, 0.115), glove);
+  fist.position.set(0, 0, 0.02); g.add(fist);
+  const thumb = new Mesh(new BoxGeometry(0.032, 0.038, 0.07), glove);
+  thumb.position.set(-side * 0.05, 0.03, -0.01); thumb.rotation.z = side * 0.4; g.add(thumb);
+  const wrist = new Mesh(new BoxGeometry(0.075, 0.075, 0.06), cuff);
+  wrist.position.set(0, -0.005, 0.10); g.add(wrist);
+  if (armLen > 0.001) {
+    const forearm = new Mesh(new CylinderGeometry(0.048, 0.062, armLen, 8), shirt);
+    forearm.rotation.x = Math.PI / 2;
+    forearm.position.set(0, -0.02, 0.11 + armLen / 2); g.add(forearm);
+    // Rolled-up sleeve seam
+    const seam = new Mesh(new CylinderGeometry(0.066, 0.066, 0.035, 8), cuff);
+    seam.rotation.x = Math.PI / 2; seam.position.set(0, -0.012, 0.145); g.add(seam);
+  }
+
+  g.traverse(o => { if (o.isMesh) o.renderOrder = 9; });
+  return g;
+}
+
+/* ── Third-person cowboy ───────────────────────────────────────────────────
+   There is no skeletal system in this project (no SkinnedMesh/Bone/AnimationMixer
+   imported, no CapsuleGeometry), so the "rig" is nested Groups whose origins sit
+   at the joints, and animation is direct rotation math on them — the same idiom
+   as the katana swing. Handles are published on userData so poseCowboy() can
+   drive them without re-walking the tree every frame.
+
+   Feet at y = 0, eye line ~1.6 to match Player.eyeY() at standHeight 2.0. */
+function buildCowboy() {
+  const root = new Group();
+  const C = COWBOY;
+  /* Every horizontal dimension and offset runs through T.bodyWidth so the body
+     can be broadened to actually fill its hit box, while HEIGHT stays fixed —
+     the rig has to keep matching standHeight 2.0 or the feet leave the ground.
+
+     This is threaded through the builders rather than done with root.scale on
+     purpose: a non-uniform scale shears every limb, because the joints rotate
+     about X and that rotation maps Y into Z, which are then scaled differently. */
+  const W = T.bodyWidth;
+  const box = (x, y, z) => new BoxGeometry(x * W, y, z * W);
+  const cyl = (rt, rb, h, seg) => new CylinderGeometry(rt * W, rb * W, h, seg);
+  // Joint groups get their own origin; meshes hang off it so a rotation swings
+  // the limb rather than sliding it.
+  const joint = (parent, x, y, z) => {
+    const g = new Group(); g.position.set(x * W, y, z * W); parent.add(g); return g;
+  };
+  const part = (parent, geo, mat, x, y, z) => {
+    const m = new Mesh(geo, mat); m.position.set(x * W, y, z * W); parent.add(m); return m;
+  };
+
+  const hips = joint(root, 0, 0.92, 0);
+  part(hips, box(0.34, 0.20, 0.22), C.denim, 0, -0.04, 0);
+
+  // Torso + duster coat. The coat is a slightly larger, longer box so the
+  // silhouette reads as a coat rather than a torso at distance.
+  const torso = joint(hips, 0, 0.02, 0);
+  part(torso, box(0.38, 0.50, 0.24), C.shirt, 0, 0.25, 0);
+  part(torso, box(0.44, 0.62, 0.30), C.coat, 0, 0.16, 0);
+  part(torso, box(0.20, 0.42, 0.32), C.shirt, 0, 0.24, 0.005);  // open front
+  // Bandolier
+  const band = part(torso, box(0.07, 0.60, 0.34), C.cuff, 0.02, 0.20, 0);
+  band.rotation.z = 0.32;
+
+  // Head: neck, jaw, hat crown + brim. Kept as its own group so the local
+  // player can hide exactly this and nothing else.
+  const head = joint(torso, 0, 0.56, 0);
+  part(head, cyl(0.06, 0.07, 0.09, 8), C.skin, 0, -0.06, 0);
+  part(head, box(0.19, 0.22, 0.20), C.skin, 0, 0.06, 0);
+  part(head, cyl(0.115, 0.125, 0.13, 14), C.hat, 0, 0.24, 0);
+  // Brim radius, not diameter — 0.19 is already a ~0.38 wide hat before the
+  // width multiplier. Anything near 0.4 here reads as a sombrero and, seen
+  // edge-on at eye level, hides the head.
+  part(head, cyl(0.19, 0.20, 0.022, 16), C.hat, 0, 0.175, 0);
+  part(head, cyl(0.128, 0.132, 0.032, 14), C.cuff, 0, 0.195, 0);
+
+  // Arms. Upper arm hangs from the shoulder; the forearm joint sits at its end.
+  const arm = side => {
+    const sh = joint(torso, side * 0.26, 0.40, 0);
+    part(sh, cyl(0.055, 0.05, 0.28, 8), C.coat, 0, -0.14, 0);
+    const fore = joint(sh, 0, -0.28, 0);
+    part(fore, cyl(0.048, 0.044, 0.26, 8), C.shirt, 0, -0.13, 0);
+    part(fore, box(0.09, 0.10, 0.11), C.glove, 0, -0.29, 0);
+    return { sh, fore };
+  };
+  const armR = arm(1), armL = arm(-1);
+
+  // Legs. Thigh from the hip joint, shin joint at the knee, boot at the ankle.
+  const leg = side => {
+    const hip = joint(hips, side * 0.11, -0.10, 0);
+    part(hip, cyl(0.075, 0.065, 0.44, 8), C.denim, 0, -0.22, 0);
+    const shin = joint(hip, 0, -0.44, 0);
+    part(shin, cyl(0.062, 0.055, 0.40, 8), C.denim, 0, -0.20, 0);
+    part(shin, box(0.14, 0.12, 0.28), C.boot, 0, -0.44, 0.04);
+    part(shin, cyl(0.075, 0.075, 0.07, 8), C.boot, 0, -0.38, 0);
+    return { hip, shin };
+  };
+  const legR = leg(1), legL = leg(-1);
+
+  // Holstered revolver on the right hip, katana slung across the back — so the
+  // silhouette matches the loadout even when neither is drawn.
+  const holster = part(hips, box(0.09, 0.16, 0.07), C.boot, 0.20, -0.10, 0.02);
+  const holsterGun = part(hips, cyl(0.018, 0.018, 0.13, 6), C.steel, 0.20, -0.06, 0.02);
+  const sheath = part(torso, cyl(0.022, 0.016, 0.95, 6), C.hat, -0.10, 0.20, -0.17);
+  sheath.rotation.set(0.22, 0, -0.55);
+
+  /* Weapons actually held in the right hand, so a remote reads as armed. Hidden
+     by default; poseCowboy swaps them in per state. Parented to `fore`, the only
+     node that tracks the hand — the glove sits at (0, -0.29, 0) there. */
+  const heldKatana = buildKatanaBlade();
+  heldKatana.position.set(0, -0.30 * W, 0);
+  heldKatana.rotation.set(-Math.PI / 2, 0, 0);
+  heldKatana.visible = false;
+  armR.fore.add(heldKatana);
+
+  const heldRevolver = buildRevolverProp();
+  heldRevolver.position.set(0, -0.32 * W, 0.02);
+  heldRevolver.rotation.set(-Math.PI / 2, 0, 0);
+  heldRevolver.visible = false;
+  armR.fore.add(heldRevolver);
+
+  root.traverse(o => {
+    if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; }
+  });
+  root.userData = {
+    hips, torso, head, armR, armL, legR, legL, phase: 0,
+    heldKatana, heldRevolver, sheath, holster, holsterGun,
+  };
+  return root;
+}
+
+/* Third-person weapon props. Deliberately separate from buildKatana()/
+   buildRevolver(): those compose buildHand() children, which would give a remote
+   a second pair of hands, and they carry view-model renderOrder 10 plus a camera
+   -space scale that is wrong out in the world. */
+function buildKatanaBlade() {
+  const g = new Group();
+  const C = COWBOY;
+  const steel = new MeshStandardMaterial({ color: 0x23262e, roughness: .28, metalness: .65 });
+  const L = T.katanaBladeLen, Wd = T.katanaBladeWidth;
+  const blade = new Mesh(new BoxGeometry(Wd, Wd * 0.28, L), steel);
+  blade.position.set(0, 0, -L * 0.5 - 0.06);
+  g.add(blade);
+  const edge = new Mesh(new BoxGeometry(Wd * 0.22, Wd * 0.34, L * 0.96), new MeshBasicMaterial({ color: 0xffb545 }));
+  edge.position.set(0, Wd * 0.1, -L * 0.5 - 0.06);
+  g.add(edge);
+  const tsuba = new Mesh(new CylinderGeometry(0.05, 0.05, 0.008, 12), C.hat);
+  tsuba.rotation.x = Math.PI / 2; tsuba.position.set(0, 0, -0.05);
+  g.add(tsuba);
+  const tsuka = new Mesh(new CylinderGeometry(0.019, 0.022, 0.24, 8), C.hat);
+  tsuka.rotation.x = Math.PI / 2; tsuka.position.set(0, 0, 0.07);
+  g.add(tsuka);
+  return g;
+}
+
+function buildRevolverProp() {
+  const g = new Group();
+  const C = COWBOY;
+  const barrel = new Mesh(new CylinderGeometry(0.017, 0.017, 0.17, 8), C.steel);
+  barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.01, -0.11);
+  g.add(barrel);
+  const drum = new Mesh(new CylinderGeometry(0.026, 0.026, 0.06, 10), C.steel);
+  drum.rotation.x = Math.PI / 2; drum.position.set(0, 0.005, -0.02);
+  g.add(drum);
+  const grip = new Mesh(new BoxGeometry(0.026, 0.10, 0.045), C.boot);
+  grip.rotation.x = 0.32; grip.position.set(0, -0.06, 0.03);
+  g.add(grip);
+  return g;
+}
+
+/* Poses a cowboy rig. `s` is the animation input: horizontal speed, movement
+   state, look pitch, and combat timestamps (see the fields below). Called once
+   per rendered frame per body — cheap, since it is a few dozen scalar writes.
+   Matches the Math.sin(clock) idiom used by the katana rather than any
+   keyframe system.
+
+   `s` fields: speed, pitch, vy, airborne, sliding, rolling, wallSide (all as
+   before), plus `now` (sim clock), `attackT`/`fireT`/`parryT` (sim-clock
+   timestamp of the most recent katana/revolver/parry event, or -1), and
+   `grappling` (bool). */
+function poseCowboy(rig, s, dt) {
+  const u = rig.userData;
+  const { hips, torso, head, armR, armL, legR, legL } = u;
+
+  // Stride frequency scales with speed but saturates, so a 90 u/s sprint doesn't
+  // turn into a blur of legs.
+  const spd = Math.min(s.speed, 28);
+  u.phase += dt * (2.2 + spd * 0.55);
+  const p = u.phase;
+  const gait = MathUtils.clamp(spd / 12, 0, 1);
+
+  /* Reset EVERY channel this function writes, not just hips/torso/head. The
+     original only cleared those three, so a rotation axis a branch didn't touch
+     (e.g. armR.sh.rotation.z, set by the airborne branch) leaked into whatever
+     branch ran next frame — harmless-looking until the attack/fire poses below
+     also write arm rotations and start fighting stale leftovers instead of a
+     known zero. */
+  hips.position.y = 0.92; hips.rotation.set(0, 0, 0);
+  torso.rotation.set(0, 0, 0);
+  head.rotation.set(0, 0, 0);
+  armR.sh.rotation.set(0, 0, 0); armR.fore.rotation.set(0, 0, 0);
+  armL.sh.rotation.set(0, 0, 0); armL.fore.rotation.set(0, 0, 0);
+  legR.hip.rotation.set(0, 0, 0); legR.shin.rotation.set(0, 0, 0);
+  legL.hip.rotation.set(0, 0, 0); legL.shin.rotation.set(0, 0, 0);
+
+  if (s.sliding) {
+    // Crouched, trailing leg tucked — height drops to slideHeight 1.0.
+    hips.position.y = 0.46;
+    torso.rotation.x = 0.55;
+    legR.hip.rotation.x = -1.25; legR.shin.rotation.x = 1.5;
+    legL.hip.rotation.x = 0.35;  legL.shin.rotation.x = 0.5;
+    armR.sh.rotation.x = -0.7; armL.sh.rotation.x = 0.5;
+    armR.fore.rotation.x = -0.5; armL.fore.rotation.x = -0.6;
+  } else if (s.rolling) {
+    // Dodge-roll: a tumble, tucked tight.
+    hips.position.y = 0.70;
+    torso.rotation.x = 1.15;
+    legR.hip.rotation.x = -1.5; legR.shin.rotation.x = 1.8;
+    legL.hip.rotation.x = -1.3; legL.shin.rotation.x = 1.7;
+    armR.sh.rotation.x = -1.6; armL.sh.rotation.x = -1.6;
+    armR.fore.rotation.x = -1.2; armL.fore.rotation.x = -1.2;
+  } else if (s.grappling) {
+    // Lasso in flight: both arms reach forward toward the anchor, legs tuck
+    // the way a swing/pull would carry them.
+    torso.rotation.x = 0.22;
+    armR.sh.rotation.x = -1.35; armR.fore.rotation.x = -0.15;
+    armL.sh.rotation.x = -1.35; armL.fore.rotation.x = -0.15;
+    legR.hip.rotation.x = -0.35; legR.shin.rotation.x = 0.6;
+    legL.hip.rotation.x = -0.20; legL.shin.rotation.x = 0.4;
+  } else if (s.airborne) {
+    // Tucked, legs trailing. Wall-runs lean into the wall.
+    const t = MathUtils.clamp(s.vy / 12, -1, 1);
+    torso.rotation.x = 0.18 - t * 0.12;
+    legR.hip.rotation.x = -0.55 + t * 0.2; legR.shin.rotation.x = 0.85;
+    legL.hip.rotation.x = 0.30 - t * 0.2;  legL.shin.rotation.x = 0.35;
+    armR.sh.rotation.x = -0.5; armL.sh.rotation.x = -0.9;
+    armR.fore.rotation.x = -0.8; armL.fore.rotation.x = -0.6;
+    armR.sh.rotation.z = -0.35; armL.sh.rotation.z = 0.35;
+    if (s.wallSide) torso.rotation.z = -s.wallSide * 0.30;
+  } else {
+    // Grounded walk/run cycle.
+    const sw = Math.sin(p), co = Math.cos(p);
+    legR.hip.rotation.x = sw * 0.85 * gait;
+    legL.hip.rotation.x = -sw * 0.85 * gait;
+    legR.shin.rotation.x = Math.max(0, -co) * 1.15 * gait;
+    legL.shin.rotation.x = Math.max(0, co) * 1.15 * gait;
+    armR.sh.rotation.x = -sw * 0.55 * gait - 0.12;
+    armL.sh.rotation.x = sw * 0.55 * gait - 0.12;
+    armR.fore.rotation.x = -0.35 - Math.max(0, sw) * 0.4 * gait;
+    armL.fore.rotation.x = -0.35 - Math.max(0, -sw) * 0.4 * gait;
+    armR.sh.rotation.z = -0.10; armL.sh.rotation.z = 0.10;
+    // Bob and a slight forward lean the faster you go.
+    hips.position.y = 0.92 + Math.abs(Math.sin(p)) * 0.035 * gait;
+    torso.rotation.x = 0.06 + gait * 0.18;
+  }
+
+  /* Right-arm combat poses layer OVER whatever the locomotion branch above just
+     wrote — a duelist swings mid-sprint, they don't stop to do it. Precedence:
+     katana > revolver > parry, matching how the local player can only do one
+     at a time (each armed at the exclusion of a fresh other via its own
+     cooldown), so ties are not a real concern. */
+  const katanaActive = s.attackT > 0 && (s.now - s.attackT) < T.katanaSwingDuration + 0.5;
+  const fireActive = !katanaActive && s.fireT > 0 && (s.now - s.fireT) < T.fireSwingDuration + 0.35;
+  const parryActive = !katanaActive && !fireActive
+    && s.parryT > 0 && (s.now - s.parryT) < T.parryPoseDuration;
+
+  if (katanaActive) {
+    const ft = MathUtils.clamp((s.now - s.attackT) / T.katanaSwingDuration, 0, 1);
+    if (ft < 1) {
+      // Diagonal slash, upper-left to lower-right — mirrors the first-person
+      // cut direction (see updateViewModels' katanaWind/katanaCut).
+      const e = 1 - Math.pow(1 - ft, 3);
+      armR.sh.rotation.x = MathUtils.lerp(-1.7, 0.35, e);
+      armR.sh.rotation.z = MathUtils.lerp(0.55, -0.6, e);
+      armR.fore.rotation.x = -0.25 - Math.sin(ft * Math.PI) * 0.55;
+      torso.rotation.y = MathUtils.lerp(-0.18, 0.18, e);
+    } else {
+      // Held low guard for the rest of the active window, before re-sheathing.
+      armR.sh.rotation.x = -0.25; armR.sh.rotation.z = 0.15;
+      armR.fore.rotation.x = -0.5;
+    }
+  } else if (fireActive) {
+    const ft = MathUtils.clamp((s.now - s.fireT) / T.fireSwingDuration, 0, 1);
+    // Raise, fire, recoil back down toward the holster.
+    const raise = ft < 0.4 ? ft / 0.4 : 1 - MathUtils.smoothstep((ft - 0.4) / 0.6, 0.5, 1.0);
+    armR.sh.rotation.x = -1.3 * raise - 0.1;
+    armR.sh.rotation.z = 0.18 * raise;
+    armR.fore.rotation.x = -0.15 - 0.25 * raise;
+  } else if (parryActive) {
+    const ft = MathUtils.clamp((s.now - s.parryT) / T.parryPoseDuration, 0, 1);
+    const raise = ft < 0.2 ? ft / 0.2 : 1 - MathUtils.smoothstep((ft - 0.2) / 0.8, 0.6, 1.0);
+    // Two-handed guard, matching the first-person deflect's horizontal blade.
+    armR.sh.rotation.x = -0.9 * raise; armR.sh.rotation.z = -0.3 * raise;
+    armR.fore.rotation.x = -1.0 * raise;
+    armL.sh.rotation.x = -0.6 * raise; armL.fore.rotation.x = -0.8 * raise;
+  }
+
+  // Weapon visibility: drawn while its pose is active, holstered/sheathed the
+  // rest of the time — same "carried, not floating" read as the first-person
+  // view models.
+  u.heldKatana.visible = katanaActive;
+  u.heldRevolver.visible = fireActive;
+  u.sheath.visible = !katanaActive;
+  u.holster.visible = !fireActive;
+  u.holsterGun.visible = !fireActive;
+
+  // Look pitch goes into the head, clamped so the neck never inverts.
+  head.rotation.x = MathUtils.clamp(s.pitch, -0.9, 0.7);
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   7. PLAYER — the port of player.gd. Ordering here is load-bearing; see the
+      per-frame comment block in step().
+   ══════════════════════════════════════════════════════════════════════════ */
+class Player {
+  constructor(game, x, y, z) {
+    this.game = game;
+    this.pos = new Vector3(x, y, z);      // FEET position
+    this.vel = new Vector3();
+    this.height = T.standHeight;
+
+    this.yaw = 0; this.pitch = 0;
+    this.grounded = false;
+    this.groundNormal = new Vector3(0, 1, 0);
+    this.lastGroundedTime = -99;
+    this.jumpBufferedUntil = 0;
+
+    this.dashCharges = T.maxDashCharges;
+    this.dashTimeLeft = 0;
+    this.grappleCharges = T.maxGrappleCharges;
+
+    this.sliding = false;
+    this.wallRunning = false;
+    this.wallNormal = new Vector3();
+    this.wallSide = 0;
+    this.wallRunTimeLeft = 0;
+    this.wallRelatchUntil = 0;
+
+    this.grappling = false;
+    this.grapplePoint = new Vector3();
+    this.grappleNormal = new Vector3();
+    this.grappleTimeLeft = 0;
+    this.grappleTargetInRange = false;
+
+    this.health = new Health(FACTION.PLAYER, 100, false);
+    this.state = "air";
+  }
+
+  get speed() { return Math.hypot(this.vel.x, this.vel.z); }
+  eyeY() { return this.pos.y + this.height * T.eyeFrac; }
+
+  forward(out) {
+    out.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
+    return out;
+  }
+  right(out) {
+    out.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+    return out;
+  }
+  lookDir(out) {
+    const cp = Math.cos(this.pitch);
+    out.set(-Math.sin(this.yaw) * cp, Math.sin(this.pitch), -Math.cos(this.yaw) * cp);
+    return out;
+  }
+
+  /* — the three accel primitives, ported exactly. Note ground multiplies accel
+       by wishSpeed and air does NOT: that asymmetry IS the strafe-jump. — */
+  static accelerate(hx, hz, dx, dz, wishSpeed, accel, dt, out) {
+    const cur = hx * dx + hz * dz;
+    const add = wishSpeed - cur;
+    if (add <= 0) { out.x = hx; out.z = hz; return out; }
+    const a = Math.min(accel * wishSpeed * dt, add);
+    out.x = hx + dx * a; out.z = hz + dz * a;
+    return out;
+  }
+  static airAccelerate(hx, hz, dx, dz, airCap, accel, dt, out) {
+    const cur = hx * dx + hz * dz;
+    const add = airCap - cur;
+    if (add <= 0) { out.x = hx; out.z = hz; return out; }
+    const a = Math.min(accel * dt, add);
+    out.x = hx + dx * a; out.z = hz + dz * a;
+    return out;
+  }
+  static applyFriction(hx, hz, friction, dt, out) {
+    const speed = Math.hypot(hx, hz);
+    if (speed < 0.1) { out.x = 0; out.z = 0; return out; }
+    const ns = Math.max(speed - speed * friction * dt, 0);
+    const k = ns / speed;
+    out.x = hx * k; out.z = hz * k;
+    return out;
+  }
+
+  wishDir(out) {
+    const inp = this.game.input;
+    let fx = 0, fz = 0;
+    const f = this.forward(_tmpA), r = this.right(_tmpB);
+    if (inp.down("KeyW") || inp.down("ArrowUp")) { fx += f.x; fz += f.z; }
+    if (inp.down("KeyS") || inp.down("ArrowDown")) { fx -= f.x; fz -= f.z; }
+    if (inp.down("KeyD") || inp.down("ArrowRight")) { fx += r.x; fz += r.z; }
+    if (inp.down("KeyA") || inp.down("ArrowLeft")) { fx -= r.x; fz -= r.z; }
+    const len = Math.hypot(fx, fz);
+    if (len > 1e-5) out.set(fx / len, 0, fz / len); else out.set(0, 0, 0);
+    return out;
+  }
+  moveInputX() {
+    const inp = this.game.input;
+    return (inp.down("KeyD") || inp.down("ArrowRight") ? 1 : 0)
+         - (inp.down("KeyA") || inp.down("ArrowLeft") ? 1 : 0);
+  }
+
+  step(dt) {
+    /*  Per-frame order — must match player.gd:213-239.
+        probeGround → readInput → regen → probeGrappleTarget → ONE state
+        branch mutates velocity → applyMotion.                              */
+    this.probeGround();
+    this.readInput();
+    this.dashCharges = Math.min(T.maxDashCharges, this.dashCharges + dt / T.dashRegenTime);
+    this.grappleCharges = Math.min(T.maxGrappleCharges, this.grappleCharges + dt / T.grappleRegenTime);
+    this.probeGrappleTarget();
+
+    if (this.dashTimeLeft > 0) { this.updateDash(dt); this.state = "roll"; }
+    else if (this.grappling) { this.updateGrapple(dt); this.state = "lasso"; }
+    else if (this.grounded) {
+      if (this.wallRunning) this.endWallRun();
+      this.groundMove(dt);
+      this.state = this.sliding ? "slide" : "ground";
+    } else {
+      if (!this.wallRunning) this.tryStartWallRun();
+      if (this.wallRunning) { this.wallRunMove(dt); this.state = "wallrun"; }
+      else { this.airMove(dt); this.state = "air"; }
+    }
+    this.applyMotion(dt);
+  }
+
+  probeGround() {
+    // Cheap downward probe from the collider bottom.
+    const hx = T.playerRadius, hz = T.playerRadius;
+    const c = _tmpA.set(this.pos.x, this.pos.y + this.height * 0.5, this.pos.z);
+    const hit = { any: false, floor: false, ceiling: false, side: false, floorY: 0,
+                  normal: new Vector3(0, 1, 0), sideNormal: new Vector3() };
+    const probe = _tmpB.copy(c); probe.y -= 0.06;
+    resolvePenetration(this.game.world, probe, hx, this.height * 0.5, hz, hit);
+    const onFloor = hit.floor;
+    this.grounded = onFloor && this.vel.y <= T.groundedMaxVy;
+    this.groundNormal.copy(onFloor ? hit.normal : AX[1]);
+    if (this.grounded) this.lastGroundedTime = this.game.now;
+  }
+
+  readInput() {
+    const inp = this.game.input;
+    // Jump buffer refreshes while HELD, not on press — that's auto-bhop.
+    if (inp.down("Space")) this.jumpBufferedUntil = this.game.now + T.jumpBufferTime;
+    if (inp.pressed("ShiftLeft") || inp.pressed("ShiftRight")) this.tryDash();
+    if (inp.mousePressed(2)) this.tryGrapple();
+    else if (this.grappling && !inp.mouseDown(2)) this.endGrapple();
+    this.updateSlideState();
+  }
+
+  updateSlideState() {
+    const held = this.game.input.down("ControlLeft") || this.game.input.down("ControlRight")
+      || this.game.input.down("KeyC");
+    if (!this.sliding && held && this.grounded && this.speed >= T.minSlideSpeed) this.startSlide();
+    else if (this.sliding && !held) this.endSlide();
+  }
+  startSlide() {
+    this.sliding = true;
+    this.height = T.slideHeight;
+    // One-shot forward boost on entry.
+    const s = this.speed;
+    if (s > 0.01) {
+      const k = (s + T.slideBoost) / s;
+      this.vel.x *= k; this.vel.z *= k;
+    }
+    this.game.viewKick(0, 0.09);
+  }
+  endSlide() {
+    if (!this.sliding) return;
+    // Refuse to stand up under an awning.
+    if (this.ceilingBlocked()) return;
+    this.sliding = false;
+    this.height = T.standHeight;
+  }
+  ceilingBlocked() {
+    const need = T.standHeight - T.slideHeight + 0.05;
+    const o = _tmpA.set(this.pos.x, this.pos.y + this.height, this.pos.z);
+    const hit = raycast(this.game.world, o, AX[1], need, false, null);
+    return !!hit;
+  }
+
+  groundMove(dt) {
+    const wantsJump = this.game.now <= this.jumpBufferedUntil;
+    if (this.sliding) return this.slideMove(dt, wantsJump);
+
+    let hx = this.vel.x, hz = this.vel.z;
+    const wd = this.wishDir(_tmpC);
+    // ── THE bunny-hop rule: friction is skipped entirely on the jump frame. ──
+    if (!wantsJump) {
+      Player.applyFriction(hx, hz, T.groundFriction, dt, _out);
+      hx = _out.x; hz = _out.z;
+    }
+    Player.accelerate(hx, hz, wd.x, wd.z, T.maxGroundSpeed, T.groundAccel, dt, _out);
+    this.vel.x = _out.x; this.vel.z = _out.z;
+    this.vel.y = T.groundStickY;
+    if (wantsJump) this.doJump();
+  }
+
+  slideMove(dt, wantsJump) {
+    // Friction applies even on the jump frame here, and accelerate never runs:
+    // you steer with the mouse and gain speed only from slopes.
+    Player.applyFriction(this.vel.x, this.vel.z, T.slideFriction, dt, _out);
+    this.vel.x = _out.x; this.vel.z = _out.z;
+
+    const n = this.groundNormal;
+    if (Math.abs(n.y - 1) > 1e-4) {
+      const steepness = 1 - n.y;
+      // downhill = flatten(DOWN - n * (DOWN·n))
+      const dn = -n.y;
+      let dx = -n.x * dn, dy = -1 - n.y * dn, dz = -n.z * dn;
+      const l = Math.hypot(dx, dz);
+      if (l > 1e-5) {
+        dx /= l; dz /= l;
+        const a = T.slopeSlideAccel * steepness * dt;
+        this.vel.x += dx * a; this.vel.z += dz * a;
+      }
+    }
+    this.vel.y = T.groundStickY;
+    if (wantsJump) this.doJump();
+    if (this.speed < 3.0) this.endSlide();
+  }
+
+  doJump() {
+    this.vel.y = T.jumpForce;          // ONLY vy — horizontal is untouched
+    this.grounded = false;
+    this.jumpBufferedUntil = 0;
+    if (this.sliding) { this.sliding = false; this.height = T.standHeight; }
+    this.game.viewKick(0.35, 0);
+  }
+
+  airMove(dt) {
+    const wd = this.wishDir(_tmpC);
+    Player.airAccelerate(this.vel.x, this.vel.z, wd.x, wd.z,
+      T.airMaxSpeed, T.airAccel, dt, _out);
+    this.vel.x = _out.x; this.vel.z = _out.z;
+    this.vel.y -= T.gravity * dt;
+    // Coyote jump, checked AFTER gravity.
+    if (this.game.now <= this.jumpBufferedUntil
+      && this.game.now - this.lastGroundedTime <= T.coyoteTime
+      && this.vel.y < T.jumpForce) {
+      this.doJump();
+    }
+  }
+
+  /* — Dodge-roll: max(current, 48), gravity suspended for 0.15s. Overrides
+       every other state next frame, including lasso and wall-run. — */
+  tryDash() {
+    if (this.dashCharges < 1.0) return;
+    this.dashCharges -= 1.0;
+    if (this.grappling) this.endGrapple();
+    const wd = this.wishDir(_tmpC);
+    let dx = wd.x, dz = wd.z;
+    if (dx === 0 && dz === 0) { const f = this.forward(_tmpA); dx = f.x; dz = f.z; }
+    const dashSpeed = Math.max(this.speed, T.dashForce);
+    this.vel.x = dx * dashSpeed; this.vel.z = dz * dashSpeed; this.vel.y = 0;
+    this.dashTimeLeft = T.dashDuration;
+    this.game.viewKick(-0.8, 0.22);
+    this.game.rollRoll = 1;
+  }
+  updateDash(dt) {
+    this.vel.y = 0;
+    this.dashTimeLeft -= dt;
+  }
+
+  /* — Lasso: only ever ADDS toward the anchor while closing speed < 90, so
+       momentum above the soft cap is never stripped. — */
+  probeGrappleTarget() {
+    const o = _tmpA.set(this.pos.x, this.eyeY(), this.pos.z);
+    const d = this.lookDir(_tmpB);
+    const hit = raycast(this.game.world, o, d, T.grappleRange, false, null);
+    this.grappleTargetInRange = !!hit;
+    this.grappleProbe = hit;
+  }
+  tryGrapple() {
+    if (this.grappling) return;
+    if (this.grappleCharges < 1.0) return;
+    const hit = this.grappleProbe;
+    if (!hit) return;
+    this.grappleCharges -= 1.0;
+    this.grappling = true;
+    this.grapplePoint.copy(hit.point);
+    this.grappleNormal.copy(hit.normal);
+    this.grappleTimeLeft = T.grappleMaxTime;
+    this.game.rope.visible = true;
+  }
+  updateGrapple(dt) {
+    const dir = _tmpA.set(
+      this.grapplePoint.x - this.pos.x,
+      this.grapplePoint.y - (this.eyeY()),
+      this.grapplePoint.z - this.pos.z);
+    const dist = dir.length();
+    if (dist < 1e-4) return this.endGrapple();
+    dir.multiplyScalar(1 / dist);
+
+    const towardSpeed = this.vel.dot(dir);
+    if (towardSpeed < T.grappleMaxSpeed) {          // never subtracts
+      this.vel.addScaledVector(dir, T.grapplePullAccel * dt);
+    }
+    this.vel.y -= T.gravity * 0.25 * dt;
+    this.grappleTimeLeft -= dt;
+
+    const arrived = dist <= T.grappleStopDistance;
+    if (arrived || this.grappleTimeLeft <= 0) {
+      if (arrived && Math.abs(this.grappleNormal.y) < T.wallNormalMaxY) this.redirectAlongWall();
+      this.endGrapple();
+    }
+  }
+  // Grapple into a wall → slide the momentum along the face at the same speed,
+  // which is what lets a swing flow straight into a wall-run.
+  redirectAlongWall() {
+    const n = this.grappleNormal;
+    const speed = this.speed;
+    if (speed < 0.1) return;
+    let hx = this.vel.x, hz = this.vel.z;
+    const d = hx * n.x + hz * n.z;
+    hx -= n.x * d; hz -= n.z * d;
+    let l = Math.hypot(hx, hz);
+    if (l < 1e-3) {                    // dead head-on: pick a tangent
+      hx = n.z; hz = -n.x; l = Math.hypot(hx, hz);
+    }
+    this.vel.x = hx / l * speed; this.vel.z = hz / l * speed;
+  }
+  endGrapple() {
+    if (!this.grappling) return;
+    this.grappling = false;
+    this.game.rope.visible = false;
+    // Release fling — fires on EVERY termination path (release, arrive,
+    // timeout, dash-cancel).
+    const l = this.speed;
+    if (l * l > 0.01) {
+      this.vel.x += this.vel.x / l * T.grappleReleaseBoost;
+      this.vel.z += this.vel.z / l * T.grappleReleaseBoost;
+    }
+  }
+
+  /* — Wall-run: latches only onto Wall-layer bodies, right side tested first. — */
+  tryStartWallRun() {
+    if (this.game.now < this.wallRelatchUntil) return;
+    if (this.speed < T.wallRunMinSpeed) return;
+    if (this.vel.y > T.jumpForce * 0.6) return;
+    const o = _tmpA.set(this.pos.x, this.pos.y + T.standHeight * 0.5, this.pos.z);
+    for (const side of [1, -1]) {            // RIGHT first, then left
+      const r = this.right(_tmpB).multiplyScalar(side);
+      const hit = raycast(this.game.world, o, r, T.wallCheckDistance + T.playerRadius, true, null);
+      if (!hit) continue;
+      if (Math.abs(hit.normal.y) >= T.wallNormalMaxY) continue;
+      this.startWallRun(hit.normal, side);
+      return;
+    }
+  }
+  wallForward(out) {
+    // tangent = normal × UP, flipped to agree with current horizontal velocity
+    const n = this.wallNormal;
+    out.set(-n.z, 0, n.x).normalize();
+    if (out.x * this.vel.x + out.z * this.vel.z < 0) out.multiplyScalar(-1);
+    return out;
+  }
+  startWallRun(normal, side) {
+    this.wallRunning = true;
+    this.wallNormal.copy(normal);
+    this.wallSide = side;
+    this.wallRunTimeLeft = T.wallRunMaxTime;
+    const speed = this.speed + T.wallRunSpeedBoost;      // one-shot boost
+    const f = this.wallForward(_tmpC);
+    this.vel.x = f.x * speed; this.vel.z = f.z * speed;
+    if (this.vel.y < 0) this.vel.y = 0;
+    this.game.viewKick(0.2, 0);
+  }
+  wallRunMove(dt) {
+    const o = _tmpA.set(this.pos.x, this.pos.y + T.standHeight * 0.5, this.pos.z);
+    const back = _tmpB.copy(this.wallNormal).multiplyScalar(-1);
+    const hit = raycast(this.game.world, o, back, T.wallCheckDistance + 0.35 + T.playerRadius, true, null);
+    if (!hit || Math.abs(hit.normal.y) >= T.wallNormalMaxY) {
+      this.endWallRun();
+      return this.airMove(dt);
+    }
+    this.wallNormal.copy(hit.normal);
+    if (this.game.now <= this.jumpBufferedUntil) {       // wall-jump
+      this.vel.addScaledVector(this.wallNormal, T.wallJumpSideForce);
+      this.vel.y = T.wallJumpUpForce;
+      this.jumpBufferedUntil = 0;
+      this.endWallRun();
+      this.game.viewKick(0.5, 0);
+      return;
+    }
+    const f = this.wallForward(_tmpC);
+    const along = this.vel.x * f.x + this.vel.z * f.z;   // along-wall component only
+    this.vel.x = f.x * along; this.vel.z = f.z * along;
+    this.vel.y -= T.wallRunGravity * dt;
+    this.wallRunTimeLeft -= dt;
+    if (this.wallRunTimeLeft <= 0 || Math.abs(along) < T.wallRunMinSpeed * 0.6) this.endWallRun();
+  }
+  endWallRun() {
+    if (!this.wallRunning) return;
+    this.wallRunning = false;
+    this.wallSide = 0;
+    this.wallRelatchUntil = this.game.now + T.wallRelatchCooldown;
+  }
+
+  /* — Motion. Substepped so nothing tunnels; velocity is RESTORED after the
+       sweep while grappling or wall-running, exactly like _apply_motion(). — */
+  applyMotion(dt) {
+    const managed = this.grappling || this.wallRunning;
+    const pre = _tmpA.copy(this.vel);
+
+    let remaining = dt;
+    const hx = T.playerRadius, hz = T.playerRadius;
+    const hit = { any: false, floor: false, ceiling: false, side: false, floorY: 0,
+                  normal: new Vector3(0, 1, 0), sideNormal: new Vector3() };
+    const wasGrounded = this.grounded;
+
+    // Split motion into <=0.35 u chunks.
+    const speed = this.vel.length();
+    const steps = Math.min(24, Math.max(1, Math.ceil(speed * dt / 0.35)));
+    const sdt = dt / steps;
+    for (let i = 0; i < steps; i++) {
+      this.pos.addScaledVector(this.vel, sdt);
+      const centre = _tmpB.set(this.pos.x, this.pos.y + this.height * 0.5, this.pos.z);
+      hit.any = false; hit.floor = false; hit.ceiling = false; hit.side = false; hit.floorY = 0;
+      if (resolvePenetration(this.game.world, centre, hx, this.height * 0.5, hz, hit)) {
+        this.pos.set(centre.x, centre.y - this.height * 0.5, centre.z);
+        if (!managed) {
+          if (hit.floor && this.vel.y < 0) this.vel.y = T.groundStickY;
+          if (hit.ceiling && this.vel.y > 0) this.vel.y = 0;
+          if (hit.side) {
+            // Slide along the wall: remove the into-wall component.
+            const n = hit.sideNormal;
+            const d = this.vel.x * n.x + this.vel.z * n.z;
+            if (d < 0) { this.vel.x -= n.x * d; this.vel.z -= n.z * d; }
+          }
+        }
+      }
+    }
+    if (managed) this.vel.copy(pre);
+
+    // Floor snap, so running down a shallow slope doesn't launch us.
+    if (wasGrounded && !managed && this.vel.y <= 0.1) {
+      const o = _tmpC.set(this.pos.x, this.pos.y + 0.05, this.pos.z);
+      const down = _out2.set(0, -1, 0);
+      const snap = raycast(this.game.world, o, down, 0.35, false, null);
+      if (snap && snap.normal.y > 0.7) this.pos.y = snap.point.y;
+    }
+    // Failsafe: never fall out of the world.
+    if (this.pos.y < -30) {
+      this.pos.set(T.spawnDefault.x, T.spawnDefault.y, T.spawnDefault.z);
+      this.vel.set(0, 0, 0);
+    }
+  }
+}
+
+const _tmpA = new Vector3(), _tmpB = new Vector3(), _tmpC = new Vector3();
+const _out = { x: 0, z: 0 }, _out2 = new Vector3();
+
+/* ══════════════════════════════════════════════════════════════════════════
+   8. GAME — scene, weapons, juice, HUD, loop.
+   ══════════════════════════════════════════════════════════════════════════ */
+class Input {
+  constructor(canvas) {
+    this.keys = new Set(); this.justKeys = new Set();
+    this.mouse = new Set(); this.justMouse = new Set();
+    this.dx = 0; this.dy = 0;
+    this.locked = false;
+    /* `active` is "the player is playing", which is NOT the same as "pointer is
+       locked". Sandboxed iframes (the published artifact, embedded webviews)
+       refuse pointer lock outright, and the game still has to be playable there
+       — so every input gate below keys off `active`, and pointer lock is only
+       ever an upgrade to it. */
+    this.active = false;
+    this.fallback = false;   // playing without pointer lock
+
+    addEventListener("keydown", e => {
+      if (!this.keys.has(e.code)) this.justKeys.add(e.code);
+      this.keys.add(e.code);
+      if (["Space", "ControlLeft", "Tab", "KeyQ"].includes(e.code)) e.preventDefault();
+    });
+    addEventListener("keyup", e => this.keys.delete(e.code));
+    addEventListener("blur", () => { this.keys.clear(); this.mouse.clear(); });
+    addEventListener("mousedown", e => {
+      if (!this.active) return;
+      if (!this.mouse.has(e.button)) this.justMouse.add(e.button);
+      this.mouse.add(e.button);
+    });
+    addEventListener("mouseup", e => this.mouse.delete(e.button));
+    addEventListener("contextmenu", e => e.preventDefault());
+    addEventListener("mousemove", e => {
+      if (!this.active) return;
+      /* movementX/Y are populated with or without pointer lock, so the same
+         look code drives both paths. Unlocked, the cursor can leave the window
+         and the sweep stops — that's the cost of the fallback, and why the
+         arrow keys below exist as a backstop for air-strafing. */
+      this.dx += e.movementX || 0; this.dy += e.movementY || 0;
+    });
+    document.addEventListener("pointerlockchange", () => {
+      this.locked = document.pointerLockElement === canvas;
+      if (this.locked) { this.active = true; this.fallback = false; }
+      else if (!this.fallback) this.active = false;
+    });
+  }
+  down(code) { return this.keys.has(code); }
+  pressed(code) { return this.justKeys.has(code); }
+  mouseDown(b) { return this.mouse.has(b); }
+  mousePressed(b) { return this.justMouse.has(b); }
+  endFrame() { this.justKeys.clear(); this.justMouse.clear(); }
+}
+
+class Game {
+  constructor() {
+    this.now = 0;
+    this.bullets = [];
+    this.effects = [];
+    this.damageLabels = [];
+
+    // — renderer / scene —
+    this.renderer = new WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = PCFSoftShadowMap;
+    this.renderer.toneMapping = ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.outputColorSpace = SRGBColorSpace;
+    document.body.appendChild(this.renderer.domElement);
+
+    this.scene = new Scene();
+    this.scene.fog = new FogExp2(0xd9a469, 0.004);
+
+    this.camera = new PerspectiveCamera(T.baseFov, innerWidth / innerHeight, 0.05, 1400);
+    this.scene.add(this.camera);
+
+    // Sky dome
+    const sky = new Mesh(new SphereGeometry(900, 32, 20),
+      new MeshBasicMaterial({ map: TEX.sky, side: BackSide, fog: false, depthWrite: false }));
+    this.scene.add(sky);
+    this.sky = sky;
+
+    // Low warm sun, long shadows — the spaghetti-western look.
+    const sun = new DirectionalLight(0xffd9a0, 2.5);
+    sun.position.set(60, 90, 40);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    const S = 110;
+    sun.shadow.camera.left = -S; sun.shadow.camera.right = S;
+    sun.shadow.camera.top = S; sun.shadow.camera.bottom = -S;
+    sun.shadow.camera.near = 1; sun.shadow.camera.far = 400;
+    sun.shadow.bias = -0.0004;
+    sun.shadow.normalBias = 0.03;
+    this.scene.add(sun, sun.target);
+    this.sun = sun;
+    this.scene.add(new HemisphereLight(0xcfe0ff, 0xc08a4a, 0.75));
+
+    // — world —
+    this.world = new World(this.scene);
+    buildTown(this.world, this.scene);
+    this.boundaryFlags = buildBoundary(this.world, this.scene);
+
+    // — player —
+    // yaw 0 already looks down −Z, which is where the street runs.
+    this.player = new Player(this, T.spawnDefault.x, T.spawnDefault.y, T.spawnDefault.z);
+
+    // — outlaws — placed so at least two can shoot at you mid-route
+    new Outlaw(this, 0, -34, 0);
+    new Outlaw(this, -8.5, -58, 0.7);
+    new Outlaw(this, 7.5, -86, -0.5);
+    new Outlaw(this, -41, -78, 1.4);
+    new Outlaw(this, -41, -162, 1.2);
+    new Outlaw(this, 6, -150, 0.3);
+
+    // — lasso rope —
+    const rg = new BufferGeometry();
+    rg.setAttribute("position", new Float32BufferAttribute(new Float32Array(6), 3));
+    this.rope = new Line(rg, new LineBasicMaterial({ color: 0xd9b473, linewidth: 2 }));
+    this.rope.frustumCulled = false; this.rope.visible = false;
+    this.scene.add(this.rope);
+
+    // — view models —
+    this.revolver = buildRevolver(this.world);
+    this.revolver.visible = false;
+    this.camera.add(this.revolver);
+    this.katana = buildKatana();
+    this.camera.add(this.katana);
+    this.buildBladeTrail();
+    this.buildBladeFlare();
+    this.revState = { drawn: false, spinUntil: -1, holsterT: -1, everFired: false };
+    this.katanaT = -1;
+    this.katanaBlockT = -1;
+    this.revEventT = -1;   // press-time stamp for the local body's fire pose
+    // Weapon-lag spring: the blade's rendered rotation chases the computed
+    // pose (rx,ry,rz) rather than snapping to it, same critically-damped form
+    // as the camera punch springs but toward a moving target instead of zero.
+    // Initialized at the hold pose so there's no transient on the very first frame.
+    this.katanaLagRot = new Vector3(T.katanaHold.rx * DEG, T.katanaHold.ry * DEG, T.katanaHold.rz * DEG);
+    this.katanaLagVel = new Vector3();
+
+    /* The local player gets a real body — it casts a shadow in a sunlit town and
+       you can look down and see your own legs and boots.
+
+       The head AND the chest have to be hidden from our own camera. The head is
+       obvious (the eye sits at 1.6, inside the neck). The chest is less so: the
+       eye is only ~0.19 above the coat, and at 90° FOV that leaves 0.38 of
+       visible width — narrower than the 0.44 torso box, so looking down filled
+       the entire screen with coat. Anatomically right, visually useless.
+
+       The arms go too. They flank the camera at ±0.26 and, at 90° FOV, sprawl
+       across the whole downward view — and they are redundant, because the
+       weapons already carry dedicated first-person hands.
+
+       What is left visible to you is hips, legs and boots. The shadow stays
+       whole regardless, because every part still casts. */
+    this.body = buildCowboy();
+    this.scene.add(this.body);
+    const hideSelf = o => { if (o.isMesh) o.material = SHADOW_ONLY_MAT; };
+    const u = this.body.userData;
+    u.head.traverse(hideSelf);
+    u.armR.sh.traverse(hideSelf);
+    u.armL.sh.traverse(hideSelf);
+    // Direct mesh children of torso are the chest shells; the arm sub-groups are
+    // siblings of those and are handled above.
+    for (const o of u.torso.children) hideSelf(o);
+
+    // — muzzle flash light + tracer —
+    this.muzzle = new PointLight(0xffcc66, 0, 9);
+    this.camera.add(this.muzzle);
+    this.muzzle.position.set(0.3, -0.2, -1.0);
+    const tg = new BufferGeometry();
+    tg.setAttribute("position", new Float32BufferAttribute(new Float32Array(6), 3));
+    this.tracer = new Line(tg, new LineBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0, blending: AdditiveBlending, depthWrite: false }));
+    this.tracer.frustumCulled = false;
+    this.scene.add(this.tracer);
+    this.tracerUntil = -1;
+
+    // — weapon timers —
+    this.revCharges = T.revMaxCharges;
+    this.revNextReady = 0;
+    this.revPendingShot = -1;
+    this.katanaNextReady = 0;
+    this.parryNextReady = 0;
+    this.shieldFlash = 0; this.shieldSuccess = false;
+
+    // — juice state —
+    this.camRoll = 0;
+    this.punch = new Vector3();        // position punch
+    this.punchVel = new Vector3();
+    this.punchRot = new Vector3();
+    this.punchRotVel = new Vector3();
+    this.hitstopUntil = -1;
+    this.fov = T.baseFov;
+    this.buildSpeedLines();
+
+    // — input / HUD —
+    this.input = new Input(this.renderer.domElement);
+    this.hud = {
+      speed: document.getElementById("speed"),
+      cross: document.getElementById("cross"),
+      overlay: document.getElementById("overlay"),
+      dmg: document.getElementById("dmg"),
+      impact: document.getElementById("impact"),
+      debug: document.getElementById("debug"),
+    };
+    this.octx = this.hud.overlay.getContext("2d");
+    this.debugOn = false;
+
+    addEventListener("resize", () => this.resize());
+    this.resize();
+
+    const start = document.getElementById("start");
+    const note = document.getElementById("nolock");
+    const canvasEl = this.renderer.domElement;
+
+    /* Pointer lock is an upgrade, not a prerequisite. A sandboxed iframe (the
+       published artifact) or an embedded webview refuses it outright, and the
+       old code let that rejection fall on the floor — the card never hid and
+       the button read as broken. Any refusal now drops into fallback play. */
+    const enterFallback = () => {
+      if (this.input.active) return;
+      this.input.fallback = true;
+      this.input.active = true;
+      start.classList.add("hidden");
+      note.classList.add("on");
+      canvasEl.focus?.();
+    };
+    const stopPlaying = () => {
+      this.input.fallback = false;
+      this.input.active = false;
+      this.input.keys.clear(); this.input.mouse.clear();
+      start.classList.remove("hidden");
+      note.classList.remove("on");
+      start.focus();
+    };
+
+    const begin = () => {
+      if (this.input.active) return;
+      let r;
+      try { r = canvasEl.requestPointerLock(); } catch { return enterFallback(); }
+      if (r && typeof r.then === "function") r.catch(enterFallback);
+      // Browsers whose requestPointerLock returns undefined report failure only
+      // via the pointerlockerror event, so that path is covered below too.
+    };
+    document.addEventListener("pointerlockerror", enterFallback);
+
+    start.addEventListener("click", begin);
+    start.addEventListener("keydown", e => {
+      if (e.code === "Enter" || e.code === "Space") { e.preventDefault(); begin(); }
+    });
+    // Without pointer lock there is no automatic Esc-to-release, so wire it up.
+    addEventListener("keydown", e => {
+      if (e.code === "Escape" && this.input.fallback) stopPlaying();
+    });
+    document.addEventListener("pointerlockchange", () => {
+      const playing = document.pointerLockElement === canvasEl;
+      if (playing) { start.classList.add("hidden"); note.classList.remove("on"); }
+      else if (!this.input.fallback) { start.classList.remove("hidden"); start.focus(); }
+    });
+    start.focus();
+  }
+
+  resize() {
+    this.renderer.setSize(innerWidth, innerHeight);
+    this.camera.aspect = innerWidth / innerHeight;
+    this.camera.updateProjectionMatrix();
+    const dpr = Math.min(devicePixelRatio, 2);
+    this.hud.overlay.width = innerWidth * dpr;
+    this.hud.overlay.height = innerHeight * dpr;
+    this.hud.overlay.style.width = innerWidth + "px";
+    this.hud.overlay.style.height = innerHeight + "px";
+    this.octx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  /* — speed lines: one LineSegments cloud in camera space — */
+  /* Blade trail — a ribbon through the last N tip positions, sampled and drawn
+     in CAMERA space so a mouse sweep mid-swing doesn't smear it across the
+     world. One static buffer rewritten per frame, same shape as the speed-line
+     cloud below. */
+  /* The white bloom that fires on a deflect (reference pic 1). A radial-gradient
+     sprite with a few spokes baked in, so the spark burst reads as coming out of
+     one bright point rather than floating beside it. */
+  buildBladeFlare() {
+    const S = 128, c = document.createElement("canvas");
+    c.width = c.height = S;
+    const x = c.getContext("2d");
+    const rg = x.createRadialGradient(S / 2, S / 2, 0, S / 2, S / 2, S / 2);
+    rg.addColorStop(0, "rgba(255,255,255,1)");
+    rg.addColorStop(0.18, "rgba(255,255,255,.72)");
+    rg.addColorStop(0.45, "rgba(255,255,255,.16)");
+    rg.addColorStop(1, "rgba(255,255,255,0)");
+    x.fillStyle = rg; x.fillRect(0, 0, S, S);
+    x.strokeStyle = "rgba(255,255,255,.85)"; x.lineCap = "round";
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2 + 0.3, len = i % 2 ? S * 0.30 : S * 0.46;
+      x.lineWidth = i % 2 ? 1.5 : 2.5;
+      x.beginPath(); x.moveTo(S / 2, S / 2);
+      x.lineTo(S / 2 + Math.cos(a) * len, S / 2 + Math.sin(a) * len); x.stroke();
+    }
+    this.bladeFlare = new Sprite(new SpriteMaterial({
+      map: new CanvasTexture(c), transparent: true, opacity: 0,
+      blending: AdditiveBlending, depthWrite: false, depthTest: false,
+    }));
+    this.bladeFlare.renderOrder = 11;
+    this.bladeFlare.visible = false;
+    this.camera.add(this.bladeFlare);
+  }
+
+  buildBladeTrail() {
+    const N = T.katanaTrailSamples;
+    this.trail = { pts: [], vertsDirty: false };
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(new Float32Array((N - 1) * 18), 3));
+    g.setAttribute("color", new BufferAttribute(new Float32Array((N - 1) * 18), 3));
+    this.trailMesh = new Mesh(g, new MeshBasicMaterial({
+      vertexColors: true, transparent: true, opacity: 0.9,
+      blending: AdditiveBlending, depthWrite: false, depthTest: false,
+      side: DoubleSide,
+    }));
+    this.trailMesh.frustumCulled = false;
+    this.trailMesh.renderOrder = 9;
+    this.trailMesh.visible = false;
+    this.camera.add(this.trailMesh);
+  }
+
+  /* Push one tip sample and rebuild the ribbon. `active` false lets the tail
+     drain instead of snapping off when the swing ends. */
+  stepBladeTrail(active) {
+    const N = T.katanaTrailSamples, tr = this.trail;
+    const k = this.katana;
+    if (active) {
+      const tip = k.userData.tip.clone().applyEuler(k.rotation).add(k.position);
+      tr.pts.unshift(tip);
+    } else if (tr.pts.length) {
+      tr.pts.pop();
+    }
+    while (tr.pts.length > N) tr.pts.pop();
+    if (tr.pts.length < 3) { this.trailMesh.visible = false; return; }
+    this.trailMesh.visible = true;
+
+    const pos = this.trailMesh.geometry.attributes.position.array;
+    const col = this.trailMesh.geometry.attributes.color.array;
+    const seg = new Vector3(), perp = new Vector3(), a = new Vector3(), b = new Vector3();
+    const cr = new Vector3();
+    let o = 0;
+    for (let i = 0; i < tr.pts.length - 1; i++) {
+      const p0 = tr.pts[i], p1 = tr.pts[i + 1];
+      seg.subVectors(p1, p0);
+      // Screen-facing ribbon: the view ray at a camera-space point is the point
+      // itself (camera sits at the origin looking -Z). A stationary blade gives
+      // a zero-length segment, and normalising that yields NaN vertices which
+      // poison the whole buffer — carry the previous width vector instead.
+      cr.crossVectors(seg, p0);
+      if (cr.lengthSq() > 1e-12) perp.copy(cr).normalize().multiplyScalar(T.katanaTrailWidth);
+      const w0 = 1 - i / N, w1 = 1 - (i + 1) / N;
+      a.copy(perp).multiplyScalar(w0); b.copy(perp).multiplyScalar(w1);
+      const v = [
+        [p0.x + a.x, p0.y + a.y, p0.z + a.z], [p1.x + b.x, p1.y + b.y, p1.z + b.z],
+        [p1.x - b.x, p1.y - b.y, p1.z - b.z],
+        [p0.x + a.x, p0.y + a.y, p0.z + a.z], [p1.x - b.x, p1.y - b.y, p1.z - b.z],
+        [p0.x - a.x, p0.y - a.y, p0.z - a.z],
+      ];
+      const c = [w0, w1, w1, w0, w1, w0];
+      for (let j = 0; j < 6; j++) {
+        pos[o] = v[j][0]; pos[o + 1] = v[j][1]; pos[o + 2] = v[j][2];
+        const f = c[j] * c[j];                       // square the fade: hot head, fast tail
+        col[o] = f; col[o + 1] = f * 0.93; col[o + 2] = f * 0.8;
+        o += 3;
+      }
+    }
+    for (; o < pos.length; o++) { pos[o] = 0; col[o] = 0; }
+    this.trailMesh.geometry.attributes.position.needsUpdate = true;
+    this.trailMesh.geometry.attributes.color.needsUpdate = true;
+  }
+
+  buildSpeedLines() {
+    const N = T.slMaxStreaks;
+    this.sl = {
+      pos: new Float32Array(N * 3), dir: new Float32Array(N * 3),
+      alive: new Uint8Array(N), len: new Float32Array(N), spawnAcc: 0,
+    };
+    const g = new BufferGeometry();
+    g.setAttribute("position", new BufferAttribute(new Float32Array(N * 6), 3));
+    this.slMesh = new LineSegments(g, new LineBasicMaterial({
+      color: 0xffffff, transparent: true, opacity: 0.85,
+      blending: AdditiveBlending, depthWrite: false, depthTest: false,
+    }));
+    this.slMesh.frustumCulled = false;
+    this.slMesh.renderOrder = 5;
+    this.camera.add(this.slMesh);
+  }
+  stepSpeedLines(dt, speed) {
+    const s = this.sl, N = T.slMaxStreaks;
+    const intensity = MathUtils.clamp(
+      (speed - T.slMinSpeed) / (T.slFullSpeed - T.slMinSpeed), 0, 1);
+    this.slMesh.visible = intensity > 0.001;
+    if (!this.slMesh.visible) return;
+    this.slMesh.material.opacity = MathUtils.clamp(0.35 + 0.65 * intensity, 0, 1) * 0.8;
+
+    s.spawnAcc += MathUtils.lerp(0, 90, intensity) * dt;
+    const travel = T.slTravelBase + T.slFullSpeed * intensity;
+    const streakLen = MathUtils.lerp(0.6, 1.8, intensity);
+
+    const p = this.slMesh.geometry.attributes.position.array;
+    for (let i = 0; i < N; i++) {
+      if (!s.alive[i]) {
+        if (s.spawnAcc >= 1) {
+          s.spawnAcc -= 1; s.alive[i] = 1;
+          const a = Math.random() * Math.PI * 2;
+          const r = T.slRingInner + Math.random() * (T.slRingOuter - T.slRingInner);
+          s.pos[i * 3] = Math.cos(a) * r;
+          s.pos[i * 3 + 1] = Math.sin(a) * r;
+          s.pos[i * 3 + 2] = -T.slSpawnAhead;
+          s.len[i] = streakLen;
+        } else { p[i * 6] = p[i * 6 + 3] = 0; p[i * 6 + 1] = p[i * 6 + 4] = 0;
+                 p[i * 6 + 2] = p[i * 6 + 5] = 0; continue; }
+      }
+      s.pos[i * 3 + 2] += travel * dt;
+      if (s.pos[i * 3 + 2] >= 2.5) { s.alive[i] = 0; }
+      p[i * 6] = s.pos[i * 3]; p[i * 6 + 1] = s.pos[i * 3 + 1]; p[i * 6 + 2] = s.pos[i * 3 + 2];
+      p[i * 6 + 3] = s.pos[i * 3]; p[i * 6 + 4] = s.pos[i * 3 + 1];
+      p[i * 6 + 5] = s.pos[i * 3 + 2] + s.len[i];
+    }
+    this.slMesh.geometry.attributes.position.needsUpdate = true;
+  }
+
+  viewKick(rotX, posZ) {
+    this.punchRotVel.x += rotX * 8;
+    this.punchVel.z += posZ * 8;
+  }
+  flashDamage() {
+    this.hud.dmg.style.transition = "none";
+    this.hud.dmg.style.opacity = "1";
+    requestAnimationFrame(() => {
+      this.hud.dmg.style.transition = "opacity .28s ease-out";
+      this.hud.dmg.style.opacity = "0";
+    });
+  }
+  // A brief white flash for "something just connected" — a landed shot or a
+  // sword clash — as opposed to #dmg's red "you got hurt". `strength` sets the
+  // peak opacity and, via `dur`, how quickly it fades: a gunshot is a flicker,
+  // a clash reads as a harder hit.
+  flashImpact(strength, dur) {
+    const el = this.hud.impact;
+    el.style.transition = "none";
+    el.style.opacity = String(strength);
+    requestAnimationFrame(() => {
+      el.style.transition = `opacity ${dur}s ease-out`;
+      el.style.opacity = "0";
+    });
+  }
+  damageNumber(pos, amount) {
+    const key = String(amount);
+    if (!this._dmgTex) this._dmgTex = {};
+    if (!this._dmgTex[key]) {
+      const [c, x] = makeCanvas(128);
+      x.clearRect(0, 0, 128, 128);
+      x.font = "bold 64px Georgia, serif"; x.textAlign = "center"; x.textBaseline = "middle";
+      x.lineWidth = 8; x.strokeStyle = "rgba(0,0,0,.85)";
+      x.strokeText(key, 64, 64);
+      x.fillStyle = "#ffd83a"; x.fillText(key, 64, 64);
+      const t = new CanvasTexture(c); t.colorSpace = SRGBColorSpace;
+      this._dmgTex[key] = t;
+    }
+    const sp = new Sprite(new SpriteMaterial({
+      map: this._dmgTex[key], transparent: true, depthTest: false, fog: false }));
+    sp.position.copy(pos); sp.scale.setScalar(0.9);
+    sp.renderOrder = 20;
+    this.scene.add(sp);
+    const start = pos.y;
+    this.effects.push({
+      t: 0, life: 0.9,
+      update(dt) {
+        this.t += dt;
+        const f = this.t / this.life;
+        sp.position.y = start + 1.5 * f;
+        sp.material.opacity = 1 - f * f;
+        if (this.t >= this.life) {
+          sp.parent.remove(sp); sp.material.dispose(); return true;
+        }
+        return false;
+      }
+    });
+  }
+
+  /* Nearest remote player along a ray, or null. Remote colliders are not in the
+     broadphase grid (they move every frame; World cannot re-index a solid), so
+     this is an explicit slab test — the same one Bullet already uses against the
+     local player. Half-extents match that box so both directions of a duel agree
+     on how big a person is. */
+  hitscanRemotes(origin, dir, maxDist, attackerFaction) {
+    let best = null;
+    for (const rp of this.world.players) {
+      if (rp.health.current <= 0) continue;
+      if (!canHarm(attackerFaction, rp.health.faction)) continue;
+      const d = segmentVsBox(origin, dir, maxDist,
+        rp.pos.x, rp.pos.y + rp.height * 0.5, rp.pos.z,
+        T.netPlayerHalfW, rp.height * 0.5 + 0.2, T.netPlayerHalfW);
+      if (d < Infinity && (!best || d < best.dist)) best = { player: rp, dist: d };
+    }
+    return best;
+  }
+
+  /* ── Weapons ────────────────────────────────────────────────────────── */
+
+  // Six-shooter: charge and cooldown are spent AT PRESS; the hitscan resolves
+  // 0.2s later and samples aim at RESOLVE time, so a flick mid-flourish moves
+  // the shot.
+  tryFireRevolver() {
+    if (this.now < this.revNextReady) return false;
+    if (this.revCharges < 1.0) return false;
+    this.revCharges -= 1.0;
+    this.revNextReady = this.now + T.revFireCooldown;
+    this.revPendingShot = this.now + T.revSpinDuration;
+    this.revState.drawn = true;
+    this.revState.everFired = true;
+    this.revState.spinUntil = this.now + T.revSpinDuration;
+    this.revState.holsterT = -1;
+    this.revolver.visible = true;
+    this.revEventT = this.now;   // drives the local third-person/shadow pose
+    return true;
+  }
+  resolveRevolverShot() {
+    const p = this.player;
+    const origin = new Vector3(p.pos.x, p.eyeY(), p.pos.z);
+    const dir = p.lookDir(new Vector3());
+    const hit = raycast(this.world, origin, dir, T.revRange, false, null);
+    const end = hit ? hit.point : origin.clone().addScaledVector(dir, 120);
+
+    // Tracer from the muzzle, sparks at both ends.
+    const muzzleWorld = this.camera.localToWorld(new Vector3(0.3, -0.2, -1.0));
+    const tp = this.tracer.geometry.attributes.position.array;
+    tp[0] = muzzleWorld.x; tp[1] = muzzleWorld.y; tp[2] = muzzleWorld.z;
+    tp[3] = end.x; tp[4] = end.y; tp[5] = end.z;
+    this.tracer.geometry.attributes.position.needsUpdate = true;
+    this.tracer.material.opacity = 1;
+    this.tracerUntil = this.now + T.revTracerDuration;
+    this.muzzle.intensity = 6;
+    Spark.burst(this, muzzleWorld, dir, 6, 0.35, 0.09, 0xffcc55);
+
+    // Discharge flash — every shot, hit or miss. Small and quick, distinct from
+    // the harder clash flash below.
+    this.flashImpact(0.22, T.fireFlashDuration);
+
+    /* Remote players before world geometry: they are not in the collision grid,
+       so a nearer player must beat a farther wall. */
+    const rp = this.hitscanRemotes(origin, dir, hit ? hit.dist : T.revRange,
+                                   p.health.faction);
+    if (rp) {
+      const pt = origin.clone().addScaledVector(dir, rp.dist);
+      Spark.burst(this, pt, dir.clone().negate(), 9, 0.35, 0.16, 0xffffff);
+      this.damageNumber(pt, T.revDamage);
+      this.net?.claimHit(rp.player.id, "revolver", pt);
+      // Hit-stop used to be katana-only; a landed shot on another human gets a
+      // small freeze too, so PvP gunplay reads as reactive as melee does.
+      this.hitstopUntil = Math.max(this.hitstopUntil, this.now + T.gunHitstop);
+    } else if (hit) {
+      Spark.burst(this, hit.point, hit.normal, 8, 0.3, 0.15, 0xffd84f);
+      const ent = hit.solid.entity;
+      // "Different faction", not "is ENEMY" — otherwise the revolver could only
+      // ever hurt outlaws and never another human.
+      if (ent && ent.health && canHarm(p.health.faction, ent.health.faction)) {
+        ent.health.takeDamage(T.revDamage, hit.point);
+        this.damageNumber(hit.point, T.revDamage);
+      }
+    }
+    this.viewKick(1.6, -0.10);
+    this.revState.holsterT = this.now + 0.16;    // holsters itself after firing
+  }
+
+  // Katana: damage resolves the INSTANT you click. The swing is cosmetic.
+  trySwingKatana() {
+    if (this.now < this.katanaNextReady) return false;
+    this.katanaNextReady = this.now + T.katanaCooldown;
+    this.katanaT = this.now;
+    const p = this.player;
+    const origin = new Vector3(p.pos.x, p.eyeY(), p.pos.z);
+    const fwd = p.forward(new Vector3());
+    const centre = origin.clone().addScaledVector(p.lookDir(new Vector3()), T.katanaReach * 0.5);
+    const r = T.katanaReach * T.katanaHitRadiusMul;
+
+    /* Sweep outlaws AND remote players from one list. The torso height comes from
+       each target rather than the literal 1.2/1.4/1.6 this used to hardcode, so a
+       sliding player (height 1.0) is a genuinely smaller target. */
+    let anyHit = false;
+    const targets = [];
+    for (const o of this.world.outlaws) targets.push({ ent: o, mid: 1.2, remote: false });
+    for (const rp of this.world.players) {
+      if (rp.health.current <= 0) continue;
+      targets.push({ ent: rp, mid: rp.pos.y + rp.height * 0.5, remote: true });
+    }
+
+    for (const tg of targets) {
+      const o = tg.ent;
+      if (!canHarm(p.health.faction, o.health.faction)) continue;
+      const dx = o.pos.x - centre.x, dy = tg.mid - centre.y, dz = o.pos.z - centre.z;
+      if (dx * dx + dy * dy + dz * dz > (r + 1.2) * (r + 1.2)) continue;
+      // 180° horizontal arc: flattened angle to target must be <= 90°.
+      const tx = o.pos.x - origin.x, tz = o.pos.z - origin.z;
+      const l = Math.hypot(tx, tz);
+      if (l > 1e-4 && (tx / l * fwd.x + tz / l * fwd.z) < Math.cos(T.katanaHalfAngle * DEG)) continue;
+      const pt = new Vector3(o.pos.x, tg.mid + 0.2, o.pos.z);
+
+      /* Sword clash: both players reach the same conclusion independently from
+         the same data (no server arbitration needed for this) — if the target
+         is a remote whose OWN katana swing landed on our clock within the last
+         swing duration, treat this as a clash rather than a hit. Suppress our
+         hitclaim against them entirely; a clash lands on neither side. */
+      if (tg.remote && o.swingT > 0 && (this.now - o.swingT) < T.katanaSwingDuration) {
+        Spark.burst(this, pt, fwd.clone().negate(), 10, 0.4, 0.18, 0xfff2c0);
+        this.flashImpact(0.5, T.clashFlashDuration);
+        this.hitstopUntil = Math.max(this.hitstopUntil, this.now + T.clashHitstop);
+        this.punchVel.z += -1.6;   // harder kickback than a normal hit
+        this.punchRotVel.x += 6;
+        continue;
+      }
+
+      if (tg.remote) {
+        // Never write a remote's HP locally — the server owns it.
+        this.net?.claimHit(o.id, "katana", pt);
+      } else {
+        o.health.takeDamage(T.katanaDamage, pt);
+      }
+      this.damageNumber(new Vector3(o.pos.x, tg.mid + 0.4, o.pos.z), T.katanaDamage);
+      Spark.burst(this, pt, fwd.clone().negate(), 7, 0.3, 0.14, 0xffffff);
+      anyHit = true;
+    }
+    this.punchRotVel.x += anyHit ? 5 : 2.5;
+    this.punchVel.z += -1.1;
+    if (anyHit) {
+      // Visual-only freeze. The simulation clock keeps running underneath.
+      this.hitstopUntil = this.now + T.hitstopDuration;
+      this.punchVel.z += -0.8;
+    }
+    return true;
+  }
+
+  // Quick-draw deflect. Cooldown and block pose fire even on a whiff — that's
+  // what makes the shield read as a clean yes/no.
+  tryParry() {
+    if (this.now < this.parryNextReady) return false;
+    const p = this.player;
+    const origin = new Vector3(p.pos.x, p.eyeY(), p.pos.z);
+    const fwd = p.lookDir(new Vector3());
+    let best = null, bestDist = Infinity;
+    for (const b of this.bullets) {
+      if (b.dead) continue;
+      // Anything hostile to us is parryable, not just outlaw rounds — otherwise
+      // another human's bullet would sail straight through a perfect deflect.
+      if (!canHarm(b.ownerFaction, p.health.faction)) continue;
+      const to = b.pos.clone().sub(origin);
+      const dist = to.length();
+      if (dist > T.parryRange) continue;
+      const ang = Math.acos(MathUtils.clamp(to.normalize().dot(fwd), -1, 1)) / DEG;
+      if (ang > T.parryHalfAngle) continue;
+      if (dist < bestDist) { bestDist = dist; best = b; }
+    }
+    // Unconditional: cooldown + block pose, hit or miss.
+    this.parryNextReady = this.now + T.parryCooldown;
+    this.katanaBlockT = this.now;
+    if (!best) {
+      this.shieldFlash = 1; this.shieldSuccess = false;
+      return true;
+    }
+    // Relabel to OUR faction, not the literal PLAYER — a reflected round has to
+    // be able to hurt the human who fired it.
+    best.deflect(best.dir.clone().negate(), p.health.faction);
+    Spark.burst(this, best.pos, best.dir, 8, 0.35, 0.15, 0x4dffd9);
+    this.shieldFlash = 1; this.shieldSuccess = true;
+    this.viewKick(-1.0, 0.05);
+    return true;
+  }
+
+  /* ── Simulation step (fixed 60 Hz) ──────────────────────────────────── */
+  step(dt) {
+    this.now += dt;
+    const inp = this.input;
+
+    // Mouse look (applied at sim rate so tilt/FOV stay consistent).
+    if (inp.active) {
+      this.player.yaw -= inp.dx * T.lookSensitivity * DEG;
+      this.player.pitch -= inp.dy * T.lookSensitivity * DEG;
+      // Arrow keys turn too. Redundant when the pointer is locked, but the only
+      // way to sustain an air-strafe sweep when it isn't.
+      const kt = T.keyTurnRate * dt;
+      if (inp.down("ArrowLeft"))  this.player.yaw += kt;
+      if (inp.down("ArrowRight")) this.player.yaw -= kt;
+      if (inp.down("ArrowUp"))    this.player.pitch += kt;
+      if (inp.down("ArrowDown"))  this.player.pitch -= kt;
+      this.player.pitch = MathUtils.clamp(this.player.pitch, T.pitchMin * DEG, T.pitchMax * DEG);
+    }
+    inp.dx = 0; inp.dy = 0;
+
+    // Weapons — each also tells the network layer, so remote bodies animate
+    // the same swing/fire/guard instead of standing there doing nothing.
+    // Gated on actual success: a press that whiffs on cooldown should not
+    // broadcast an event a remote would render as a fresh attack.
+    if (inp.pressed("KeyQ") && this.tryFireRevolver()) this.net?.send({ t: "event", kind: "revolver" });
+    if (inp.mousePressed(0) && this.trySwingKatana()) this.net?.send({ t: "event", kind: "katana" });
+    if (inp.pressed("KeyF") && this.tryParry()) this.net?.send({ t: "event", kind: "parry" });
+    if (inp.pressed("Backquote")) {
+      this.debugOn = !this.debugOn;
+      this.hud.debug.classList.toggle("on", this.debugOn);
+    }
+    if (inp.pressed("KeyR")) {                 // reset to spawn
+      this.player.pos.set(T.spawnDefault.x, T.spawnDefault.y, T.spawnDefault.z);
+      this.player.vel.set(0, 0, 0);
+    }
+    if (this.revPendingShot > 0 && this.now >= this.revPendingShot) {
+      this.revPendingShot = -1;
+      this.resolveRevolverShot();
+    }
+
+    this.player.step(dt);
+
+    // Weapon charge regen
+    this.revCharges = Math.min(T.revMaxCharges, this.revCharges + dt / T.revRegenTime);
+
+    for (const o of this.world.outlaws) o.step(dt);
+    for (let i = this.bullets.length - 1; i >= 0; i--) {
+      const b = this.bullets[i];
+      b.step(dt);
+      if (b.dead) this.bullets.splice(i, 1);
+    }
+    for (let i = this.effects.length - 1; i >= 0; i--) {
+      if (this.effects[i].update(dt)) this.effects.splice(i, 1);
+    }
+    if (this.shieldFlash > 0) this.shieldFlash = Math.max(0, this.shieldFlash - dt * 3.0);
+    if (this.tracerUntil > 0 && this.now >= this.tracerUntil) {
+      this.tracer.material.opacity = 0; this.tracerUntil = -1;
+    }
+    this.muzzle.intensity = Math.max(0, this.muzzle.intensity - dt * 45);
+
+    this.net?.step(dt);
+    inp.endFrame();
+  }
+
+  /* ── Render step (variable rate; visual only) ───────────────────────── */
+  render(rdt) {
+    const p = this.player;
+    const speed = p.speed;
+
+    // Camera transform
+    this.camera.position.set(p.pos.x, p.eyeY(), p.pos.z);
+    this.sky.position.copy(this.camera.position);
+    this.sun.position.set(p.pos.x + 60, 90, p.pos.z + 40);
+    this.sun.target.position.set(p.pos.x, 0, p.pos.z);
+
+    // Local body: stands at the feet, faces where we look, animated from the
+    // same state the HUD reads. Visual only — never feeds back into the sim.
+    this.body.position.copy(p.pos);
+    this.body.rotation.y = p.yaw;
+    poseCowboy(this.body, {
+      speed, pitch: p.pitch, vy: p.vel.y,
+      airborne: !p.grounded && !p.sliding && !p.grappling,
+      sliding: p.sliding, rolling: p.dashTimeLeft > 0,
+      wallSide: p.wallRunning ? p.wallSide : 0,
+      grappling: p.grappling,
+      // Own weapon poses drive the local body too — its arms/chest/head are
+      // hidden from OUR camera (SHADOW_ONLY_MAT), but the shadow they cast
+      // still shows the swing/fire/guard pose, which is the whole point of
+      // giving the local player a body in the first place.
+      now: this.now, attackT: this.katanaT, fireT: this.revEventT ?? -1, parryT: this.katanaBlockT,
+    }, rdt);
+
+    // Tilt: leans into strafes, hard lean on a wall-run.
+    const targetRoll = p.wallRunning ? p.wallSide * T.wallTilt : -p.moveInputX() * T.strafeTilt;
+    this.camRoll = MathUtils.lerp(this.camRoll, targetRoll, Math.min(1, T.tiltLerp * rdt));
+
+    // Punch springs — frozen during hit-stop, which never touches the sim clock.
+    if (this.now >= this.hitstopUntil) {
+      for (const [v, x] of [[this.punchVel, this.punch], [this.punchRotVel, this.punchRot]]) {
+        v.x += (-x.x * T.punchStiffness - v.x * T.punchDamping) * rdt;
+        v.y += (-x.y * T.punchStiffness - v.y * T.punchDamping) * rdt;
+        v.z += (-x.z * T.punchStiffness - v.z * T.punchDamping) * rdt;
+        x.addScaledVector(v, rdt);
+      }
+    }
+
+    this.camera.rotation.set(0, 0, 0);
+    this.camera.rotateY(p.yaw);
+    this.camera.rotateX(p.pitch + this.punchRot.x * DEG);
+    this.camera.rotateZ((this.camRoll + this.punchRot.z) * DEG);
+    this.camera.translateX(this.punch.x);
+    this.camera.translateY(this.punch.y);
+    this.camera.translateZ(this.punch.z);
+
+    // FOV widens with speed — the game telling you how fast you actually are.
+    const targetFov = MathUtils.lerp(T.baseFov, T.maxFov,
+      MathUtils.clamp(speed / T.fovAtSpeed, 0, 1));
+    this.fov = MathUtils.lerp(this.fov, targetFov, Math.min(1, T.fovLerp * rdt));
+    if (Math.abs(this.camera.fov - this.fov) > 0.01) {
+      this.camera.fov = this.fov;
+      this.camera.updateProjectionMatrix();
+    }
+
+    this.stepSpeedLines(rdt, speed);
+    this.updateRope();
+    this.net?.render(rdt);
+    this.stepBoundaryWarnings(rdt);
+    this.updateViewModels(rdt);
+    this.updateHud(speed);
+
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  updateRope() {
+    if (!this.player.grappling) return;
+    const p = this.player;
+    const hand = this.camera.localToWorld(new Vector3(0.32, -0.22, -0.4));
+    const a = this.rope.geometry.attributes.position.array;
+    a[0] = hand.x; a[1] = hand.y; a[2] = hand.z;
+    a[3] = p.grapplePoint.x; a[4] = p.grapplePoint.y; a[5] = p.grapplePoint.z;
+    this.rope.geometry.attributes.position.needsUpdate = true;
+  }
+
+  // Fades each boundary flag in as the player nears it. Visual only — the
+  // actual stop is the invisible collider; this just makes sure it's never a
+  // surprise. Straight per-flag distance rather than a wall-plane projection:
+  // flags are spaced every 25m, so whichever ones are actually near the player
+  // in 3D are the relevant ones regardless of which of the four walls they
+  // belong to.
+  stepBoundaryWarnings(rdt) {
+    const p = this.player.pos;
+    const rate = Math.min(1, 8 * rdt);
+    for (const f of this.boundaryFlags) {
+      const d = Math.hypot(p.x - f.x, p.z - f.z);
+      const target = MathUtils.clamp(1 - d / T.boundWarnDist, 0, 1);
+      f.mesh.material.opacity = MathUtils.lerp(f.mesh.material.opacity, target, rate);
+    }
+  }
+
+  updateViewModels(rdt) {
+    const frozen = this.now < this.hitstopUntil;
+
+    /* Revolver: draw → 0.2s spin flourish → fire → holster. */
+    const rs = this.revState;
+    const rev = this.revolver;
+    if (rev.visible) {
+      rev.position.set(0.30, -0.25, -0.60);
+      rev.rotation.set(0, 0, 0);
+      if (this.now < rs.spinUntil) {
+        const f = 1 - (rs.spinUntil - this.now) / T.revSpinDuration;
+        const e = f * f * (3 - 2 * f);              // smoothstep
+        rev.rotation.x = -e * Math.PI * 2;          // one full spin
+        rev.position.y += Math.sin(f * Math.PI) * 0.06;
+      } else if (rs.holsterT > 0) {
+        const f = MathUtils.clamp((this.now - rs.holsterT) / 0.22, 0, 1);
+        rev.position.y -= f * 0.45;
+        rev.rotation.z = f * 70 * DEG;
+        if (f >= 1) { rev.visible = false; rs.holsterT = -1; rs.drawn = false; }
+      }
+      // recoil ride-along from the camera punch
+      rev.rotation.x += -this.punchRot.x * 0.5 * DEG;
+    }
+
+    /* Katana: wind → cut → follow-through → return, a diagonal whose tip runs
+       upper-left to lower-right. Purely cosmetic — the damage check already
+       happened on click. Phase is driven by the sim clock, and the whole block
+       is gated on !frozen so hit-stop freezes the pose without ever touching
+       the accumulator. */
+    const k = this.katana;
+    const H = T.katanaHold;
+    let px = H.x, py = H.y, pz = H.z;
+    let rx = H.rx * DEG, ry = H.ry * DEG, rz = H.rz * DEG;
+    let flash = 0, cutting = false, blockAmt = 0;
+
+    if (this.katanaT > 0 && !frozen) {
+      const t = (this.now - this.katanaT) / T.katanaSwingDuration;
+      if (t >= 1) this.katanaT = -1;
+      else {
+        const W = T.katanaWind, C = T.katanaCut, ch = T.katanaChamber;
+        if (t < ch) {
+          // Wind-up: short, and the blade stays dark through it.
+          const f = t / ch, e = f * f;
+          px += W.x * e; py += W.y * e; pz += W.z * e;
+          rx += W.rx * DEG * e; ry += W.ry * DEG * e; rz += W.rz * DEG * e;
+        } else {
+          const f = (t - ch) / (1 - ch);
+          // Fast out of the chamber, then a long decelerating follow-through,
+          // then an ease back to the carry over the last 30%.
+          const f1 = Math.min(f / 0.55, 1);
+          let e = 1 - Math.pow(1 - f1, 3);
+          // Momentum: a bump that is 0 at f1=0 and f1=1 and peaks at 1 in
+          // between, added on top of the monotonic ease above. Since it returns
+          // to exactly 0 right where the base ease reaches 1, this carries the
+          // blade PAST its nominal end pose and back with no discontinuity —
+          // "swing past, then settle" instead of stopping dead on arrival.
+          e += T.katanaOvershoot * Math.sin(f1 * Math.PI);
+          const back = MathUtils.smoothstep(f, 0.70, 1.0);
+          const s = e * (1 - back);
+          px += W.x + (C.x - W.x) * s; py += W.y + (C.y - W.y) * s; pz += W.z + (C.z - W.z) * s;
+          rx += (W.rx + (C.rx - W.rx) * s) * DEG;
+          ry += (W.ry + (C.ry - W.ry) * s) * DEG;
+          rz += (W.rz + (C.rz - W.rz) * s) * DEG;
+          cutting = f < 0.62;
+          // Emissive: full the instant the cut starts, then decaying.
+          flash = MathUtils.clamp(
+            1 - (f * (1 - ch) * T.katanaSwingDuration) / T.katanaFlashDecay, 0, 1);
+        }
+      }
+    }
+
+    /* Deflect (pic 1): the blade snaps horizontal across screen centre, tip
+       right, and holds — a guard, not the bowie's raise. Overrides the swing
+       pose because a parry mid-swing should read as the block. */
+    if (this.katanaBlockT > 0) {
+      const bt = this.now - this.katanaBlockT;
+      if (bt > T.katanaBlockTime) this.katanaBlockT = -1;
+      else {
+        const B = T.katanaBlock;
+        const u = MathUtils.clamp(bt / T.katanaBlockTime, 0, 1);
+        // Snap in over the first fifth, hold, then release.
+        blockAmt = u < 0.2 ? u / 0.2 : 1 - MathUtils.smoothstep(u, 0.55, 1.0);
+        px += (B.x - H.x) * blockAmt;
+        py += (B.y - H.y) * blockAmt;
+        pz += (B.z - H.z) * blockAmt;
+        rx += (B.rx - H.rx) * DEG * blockAmt;
+        ry += (B.ry - H.ry) * DEG * blockAmt;
+        rz += (B.rz - H.rz) * DEG * blockAmt;
+        flash = Math.max(flash, blockAmt * 0.85);
+      }
+    }
+
+    /* Weapon-lag spring: chase (rx,ry,rz) instead of snapping to it. Same
+       critically-damped integration as the camera punch springs (2 lines
+       below is literally the same math with the spring target at 0 instead
+       of a moving one), but generalised to spring toward an arbitrary target:
+       v += (-(x - target) * k - v * c) * dt; x += v * dt. During the fast part
+       of the swing the target moves quickly enough that the spring visibly
+       trails behind, which is what reads as the blade having real weight. */
+    if (!frozen) {
+      const lv = this.katanaLagVel, lx = this.katanaLagRot;
+      const tgt = [rx, ry, rz];
+      const cur = [lx.x, lx.y, lx.z];
+      const vel = [lv.x, lv.y, lv.z];
+      for (let i = 0; i < 3; i++) {
+        vel[i] += (-(cur[i] - tgt[i]) * T.katanaLagStiffness - vel[i] * T.katanaLagDamping) * rdt;
+        cur[i] += vel[i] * rdt;
+      }
+      lv.set(vel[0], vel[1], vel[2]);
+      lx.set(cur[0], cur[1], cur[2]);
+    }
+
+    // Idle sway.
+    const sway = Math.sin(this.now * 1.7) * 0.006;
+    k.position.set(px, py + sway, pz);
+    k.rotation.set(this.katanaLagRot.x, this.katanaLagRot.y, this.katanaLagRot.z);
+    k.visible = !this.revolver.visible || this.revState.holsterT > 0;
+    k.userData.bladeMat.emissiveIntensity = flash * 2.2;
+    this.stepBladeTrail(cutting && k.visible && !frozen);
+
+    /* Deflect flare — the hard white bloom at the block point. Parked at the
+       midpoint of the blade so it sits where the bullet meets steel. */
+    const fl = this.bladeFlare;
+    fl.visible = blockAmt > 0.01 && k.visible;
+    if (fl.visible) {
+      const mid = k.userData.tip.clone().multiplyScalar(0.55).applyEuler(k.rotation).add(k.position);
+      fl.position.copy(mid);
+      const pop = Math.sin(Math.min(blockAmt, 1) * Math.PI * 0.85);
+      fl.scale.setScalar(T.katanaFlareSize * (0.45 + 0.55 * pop));
+      fl.material.opacity = pop * (this.shieldSuccess ? 1 : 0.75);
+      fl.material.color.setHex(this.shieldSuccess ? 0x9dfff0 : 0xffffff);
+    }
+  }
+
+  updateHud(speed) {
+    // Speedometer
+    this.hud.speed.firstChild.nodeValue = speed.toFixed(1);
+    // Crosshair: cyan+ringed when a lasso anchor is up AND a charge is ready,
+    // amber when the anchor's there but the charge isn't.
+    const p = this.player;
+    const anchor = p.grappleTargetInRange;
+    const ready = p.grappleCharges >= 1.0;
+    this.hud.cross.classList.toggle("anchor", anchor);
+    this.hud.cross.style.color = anchor ? (ready ? "#33e6ff" : "#ffbf33") : "#ffffff";
+
+    // Charge rings + shield
+    const x = this.octx, W = innerWidth, H = innerHeight;
+    x.clearRect(0, 0, W, H);
+    const R = 16, GAP = 10, ROW = 42, TH = 4, MX = 28, MY = 28;
+    const rows = [
+      { n: T.maxDashCharges, v: p.dashCharges, c: "rgba(230,64,51,1)" },
+      { n: T.maxGrappleCharges, v: p.grappleCharges, c: "rgba(51,217,255,1)" },
+      { n: T.revMaxCharges, v: this.revCharges, c: "rgba(255,153,38,1)" },
+    ];
+    rows.forEach((row, ri) => {
+      const cy = H - MY - R - ri * ROW;
+      for (let i = 0; i < row.n; i++) {
+        const cx = W - MX - R - (row.n - 1 - i) * (R * 2 + GAP);
+        x.beginPath(); x.arc(cx, cy, R, 0, Math.PI * 2);
+        x.strokeStyle = "rgba(255,255,255,.12)"; x.lineWidth = TH; x.stroke();
+        const fill = MathUtils.clamp(row.v - (row.n - 1 - i), 0, 1);
+        if (fill > 0) {
+          x.beginPath();
+          x.arc(cx, cy, R, -Math.PI / 2, -Math.PI / 2 + fill * Math.PI * 2);
+          x.strokeStyle = row.c; x.lineWidth = TH; x.lineCap = "round"; x.stroke();
+        }
+      }
+    });
+
+    // Parry shield, just under the crosshair: cyan = deflected, white = whiff.
+    const sx = W / 2, sy = H / 2 + 46, S = 13;
+    let col;
+    if (this.shieldFlash > 0) {
+      const a = this.shieldFlash;
+      col = this.shieldSuccess
+        ? `rgba(77,255,217,${a})` : `rgba(255,255,255,${a * 0.9})`;
+    } else {
+      col = this.now < this.parryNextReady
+        ? "rgba(128,128,128,.22)" : "rgba(140,191,217,.55)";
+    }
+    x.beginPath();
+    x.moveTo(sx, sy - S);
+    x.lineTo(sx + S * .82, sy - S * .45);
+    x.lineTo(sx + S * .82, sy + S * .35);
+    x.lineTo(sx, sy + S);
+    x.lineTo(sx - S * .82, sy + S * .35);
+    x.lineTo(sx - S * .82, sy - S * .45);
+    x.closePath();
+    x.strokeStyle = col; x.lineWidth = 2.5; x.stroke();
+
+    // Health pip (player takes bullet damage; no death, just feedback)
+    const hp = p.health.current / p.health.max;
+    x.fillStyle = "rgba(0,0,0,.35)"; x.fillRect(MX, H - 62, 190, 6);
+    x.fillStyle = hp > .35 ? "rgba(226,196,140,.9)" : "rgba(226,86,60,.95)";
+    x.fillRect(MX, H - 62, 190 * hp, 6);
+
+    if (this.debugOn) {
+      this.hud.debug.textContent =
+        `state    ${p.state}\n` +
+        `speed    ${speed.toFixed(2)} u/s   vy ${p.vel.y.toFixed(2)}\n` +
+        `grounded ${p.grounded}  slide ${p.sliding}  wall ${p.wallRunning}\n` +
+        `dash     ${p.dashCharges.toFixed(2)}   lasso ${p.grappleCharges.toFixed(2)}` +
+        `   gun ${this.revCharges.toFixed(2)}\n` +
+        `pos      ${p.pos.x.toFixed(1)} ${p.pos.y.toFixed(1)} ${p.pos.z.toFixed(1)}\n` +
+        `bullets  ${this.bullets.length}   draws ${this.renderer.info.render.calls}\n` +
+        `fps      ${this.fps.toFixed(0)}`;
+    }
+  }
+}
+
+/* ══════════════════════════════════════════════════════════════════════════
+   9. LOOP — fixed 60 Hz accumulator, so every dt-tuned constant behaves the
+      same on a 60 Hz laptop and a 240 Hz monitor.
+   ══════════════════════════════════════════════════════════════════════════ */
+buildTextures();
+const game = new Game();
+window.__berretta = game;      // handy for poking at in the console
+window.__T = T;                // tuning, so a harness can pin an exact pose phase
+
+/* Multiplayer is strictly opt-in via ?mp=<host>. With no param nothing here
+   runs — no socket is opened, no listener attached — which is what lets the
+   published artifact (where the CSP forbids every external request) and the
+   ?test=1 parity suite behave exactly as they did before networking existed. */
+{
+  const mp = new URLSearchParams(location.search).get("mp");
+  if (mp) {
+    game.net = new Net(game, mp === "1" ? location.host : mp);
+    window.__net = game.net;
+  }
+}
+
+game.fps = 60;
+game.testMode = new URLSearchParams(location.search).has("test");
+let last = performance.now(), acc = 0, fpsAcc = 0, fpsN = 0;
+function frame(t) {
+  requestAnimationFrame(frame);
+  let rdt = (t - last) / 1000;
+  last = t;
+  if (rdt > 0.25) rdt = 0.25;          // tab-switch guard
+  fpsAcc += rdt; fpsN++;
+  if (fpsAcc > 0.4) { game.fps = fpsN / fpsAcc; fpsAcc = 0; fpsN = 0; }
+
+  // In test mode the harness owns the clock, so the loop renders only.
+  if (!game.testMode) {
+    acc += rdt;
+    let steps = 0;
+    while (acc >= DT && steps < 6) { game.step(DT); acc -= DT; steps++; }
+    if (steps === 6) acc = 0;
+  }
+  game.render(rdt);
+}
+requestAnimationFrame(frame);
+
+/* ══════════════════════════════════════════════════════════════════════════
+   10. ?test=1 — parity assertions mirroring tests/combat_test.gd.
+   ══════════════════════════════════════════════════════════════════════════ */
+if (new URLSearchParams(location.search).has("test")) runSelfTest(game);
+
+function runSelfTest(g) {
+  const results = [];
+  const check = (label, cond) => { results.push([label, !!cond]); };
+
+  const o = g.world.outlaws[0];
+  check("outlaw has Health", !!o.health);
+  check("outlaw starts at 300 HP", o.health.current === 300.0);
+  o.health.takeDamage(60.0, o.pos);
+  check("damage applied (300 -> 240)", Math.abs(o.health.current - 240.0) < 1e-6);
+
+  // Movement primitives
+  const out = { x: 0, z: 0 };
+  Player.accelerate(0, 0, 1, 0, T.maxGroundSpeed, T.groundAccel, DT, out);
+  check("ground accel reaches cap in one frame", Math.abs(out.x - 16) < 1e-6);
+  Player.accelerate(16, 0, 1, 0, T.maxGroundSpeed, T.groundAccel, DT, out);
+  check("ground accel adds nothing at cap", Math.abs(out.x - 16) < 1e-6);
+  Player.airAccelerate(60, 0, 1, 0, T.airMaxSpeed, T.airAccel, DT, out);
+  check("air accel adds nothing along velocity at 60 u/s", Math.abs(out.x - 60) < 1e-6);
+  Player.airAccelerate(0, 60, 1, 0, T.airMaxSpeed, T.airAccel, DT, out);
+  check("air accel adds perpendicular (strafe-jump)", out.x > 1.6 && out.x <= 2.0);
+  Player.applyFriction(20, 0, T.groundFriction, DT, out);
+  check("friction bleeds ~1.67 u/s per frame at 20", Math.abs(out.x - (20 - 20 * 5 * DT)) < 1e-6);
+
+  // Dash preserves momentum
+  const p = g.player;
+  const savedPos = p.pos.clone(), savedVel = p.vel.clone(), savedCharges = p.dashCharges;
+  p.vel.set(70, 0, 0); p.dashCharges = 3;
+  p.tryDash();
+  check("dodge-roll preserves 70 u/s (not 48)", Math.abs(p.speed - 70) < 1e-6);
+  p.vel.set(10, 0, 0); p.dashCharges = 3;
+  p.tryDash();
+  check("dodge-roll tops slow speed up to 48", Math.abs(p.speed - 48) < 1e-6);
+  p.pos.copy(savedPos); p.vel.copy(savedVel); p.dashCharges = savedCharges; p.dashTimeLeft = 0;
+
+  // Bullet + parry round trip. The clock is driven by hand — no rAF, no
+  // setTimeout — so the result is identical whether or not the tab is visible.
+  const stepFor = seconds => {
+    for (let i = 0; i < Math.round(seconds / DT); i++) g.step(DT);
+  };
+  stepFor(0.4);
+  check("no bullet before the 0.6s telegraph elapses",
+    g.bullets.filter(b => b.shooter === o).length === 0);
+  stepFor(0.5);                                  // now past the telegraph
+  const bullets = g.bullets.filter(b => !b.dead && b.shooter === o);
+  check("outlaw fired exactly one bullet", bullets.length === 1);
+  if (bullets.length === 1) {
+    const b = bullets[0];
+    check("bullet is ENEMY-owned", b.ownerFaction === FACTION.ENEMY);
+    b.deflect(b.dir.clone().negate(), FACTION.PLAYER);
+    check("parry flipped bullet to PLAYER", b.ownerFaction === FACTION.PLAYER);
+    // Deflecting must hand the outlaw a guaranteed 1.5s tempo penalty.
+    check("parry stalled the outlaw's next shot", o.nextFireReady >= g.now + 1.4);
+  }
+
+  // Bhop parity: a jump timed on landing must keep 100% of horizontal speed.
+  p.pos.set(0, 1.0, 22); p.vel.set(0, 0, -40); p.sliding = false;
+  p.grounded = true; p.jumpBufferedUntil = g.now + 1;   // as if Space is held
+  const before = p.speed;
+  p.groundMove(DT);
+  check("bhop frame preserves 100% of horizontal speed",
+    Math.abs(p.speed - before) < 1e-9);
+  // …and a grounded frame WITHOUT a jump must bleed exactly friction.
+  p.vel.set(0, 0, -40); p.jumpBufferedUntil = -1;
+  p.groundMove(DT);
+  check("non-jump grounded frame bleeds friction",
+    Math.abs(p.speed - (40 - 40 * T.groundFriction * DT)) < 1e-6);
+
+  // Lasso soft cap: never SUBTRACTS momentum above 90 u/s.
+  p.pos.set(0, 20, 0); p.vel.set(0, 0, -120);
+  p.grappling = true; p.grapplePoint.set(0, 20, -300);
+  p.grappleNormal.set(0, 0, 1); p.grappleTimeLeft = 2;
+  p.updateGrapple(DT);
+  check("lasso never slows you above the 90 u/s soft cap", p.speed >= 120 - 1e-6);
+  p.grappling = false; g.rope.visible = false;
+
+  const failed = results.filter(r => !r[1]);
+  console.log("%c BERRETTA SELF-TEST ", "background:#c9a227;color:#000;font-weight:bold");
+  for (const [label, ok] of results) {
+    console.log(`%c${ok ? " PASS " : " FAIL "}%c ${label}`,
+      `background:${ok ? "#1f7a3f" : "#a3231b"};color:#fff`, "");
+  }
+  console.log(failed.length === 0
+    ? `%cALL PASSED (${results.length})` : `%c${failed.length} FAILURE(S)`,
+    `color:${failed.length ? "#ff6b5e" : "#5eff9b"};font-weight:bold`);
+  g.testResults = results;
+
+  // Hand the clock back and put the world straight, so ?test=1 is still playable.
+  for (const b of g.bullets) b.destroy();
+  g.bullets.length = 0;
+  for (const ol of g.world.outlaws) {
+    ol.health.current = ol.health.max;
+    ol.pendingFire = -1; ol.nextFireReady = 0; ol.currentBullet = null;
+  }
+  p.pos.set(0, 1.0, 22); p.vel.set(0, 0, 0);
+  p.dashCharges = T.maxDashCharges; p.grappleCharges = T.maxGrappleCharges;
+  g.testMode = false;
+}
+
+})();
+</script>
+
+<script>
+  /* This page loads Three.js from a CDN as a static module import. If that
+     fetch fails — offline, unpkg.com blocked, a flaky network, which is exactly
+     the situation for someone who just double-clicks this file — the module
+     never executes at all, so the code below that wires up the start button
+     never runs either. The static HTML card still renders fine, so the failure
+     is invisible: "CLICK TO PLAY" sits there looking normal and does nothing.
+     `berretta.artifact.html` has Three.js inlined and needs no network, so
+     that's the fix; this is just making the dead end explain itself instead of
+     failing silently. A classic script (this one) always runs even when the
+     module import above never does. */
+  setTimeout(() => {
+    if (window.__berretta) return;
+    const card = document.getElementById("card");
+    if (!card) return;
+    card.innerHTML = `
+      <h1>BERRETTA</h1>
+      <div class="tip" style="color:#e2a97a">
+        Couldn't load the 3D engine &mdash; this page needs internet access to
+        fetch it from unpkg.com.<br><br>
+        Open <b>berretta.artifact.html</b> instead: same game, no network needed.
+      </div>`;
+  }, 4000);
+</script>
