@@ -222,9 +222,12 @@ setInterval(() => {
 
 /* ── HTTP + upgrade ────────────────────────────────────────────────────── */
 const server = createServer(async (req, res) => {
-  const path = decodeURIComponent(req.url.split("?")[0]);
-  const file = join(ROOT, normalize(path === "/" ? "/berretta.html" : path).replace(/^(\.\.[/\\])+/, ""));
   try {
+    // inside the try: a malformed %-escape throws, and must not take the server down
+    const path = decodeURIComponent(req.url.split("?")[0]);
+    const rel = normalize(path === "/" ? "/berretta.html" : path).replace(/^(\.\.[/\\])+/, "");
+    if (rel.split(/[/\\]/).some(p => p.startsWith("."))) throw new Error("dotfiles are not served");
+    const file = join(ROOT, rel);
     const body = await readFile(file);
     res.writeHead(200, { "content-type": TYPES[extname(file)] || "application/octet-stream" });
     res.end(body);
@@ -233,7 +236,8 @@ const server = createServer(async (req, res) => {
   }
 });
 
-const wss = new WebSocketServer({ server });
+// game messages are a few hundred bytes; the library default would accept 100 MB
+const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
 wss.on("connection", sock => {
   sock.binaryType = "nodebuffer";
   const c = addClient(sock);

@@ -15,13 +15,16 @@ const TYPES = {
 };
 
 createServer(async (req, res) => {
-  const path = decodeURIComponent(req.url.split("?")[0]);
-  const file = join(ROOT, normalize(path === "/" ? "/berretta.html" : path).replace(/^(\.\.[/\\])+/, ""));
   try {
+    // inside the try: a malformed %-escape throws, and must not take the server down
+    const path = decodeURIComponent(req.url.split("?")[0]);
+    const rel = normalize(path === "/" ? "/berretta.html" : path).replace(/^(\.\.[/\\])+/, "");
+    if (rel.split(/[/\\]/).some(p => p.startsWith("."))) throw new Error("dotfiles are not served");
+    const file = join(ROOT, rel);
     const body = await readFile(file);
     res.writeHead(200, { "content-type": TYPES[extname(file)] || "application/octet-stream" });
     res.end(body);
   } catch {
     res.writeHead(404).end("not found");
   }
-}).listen(PORT, () => console.log(`berretta dev server → http://localhost:${PORT}/`));
+}).listen(PORT, "127.0.0.1", () => console.log(`berretta dev server → http://localhost:${PORT}/`));
